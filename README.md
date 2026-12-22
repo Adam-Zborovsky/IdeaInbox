@@ -1,12 +1,28 @@
-# Idea Inbox
+# <img src="docs/icon.svg" width="36" height="36" align="top" alt="Idea Inbox icon" /> Idea Inbox
 
 **Record a thought from your wrist. Decide what to do with it later.**
 
-Idea Inbox is a voice notebook for Wear OS and Android. It works when the phone is out of reach: the watch saves the recording first, then sends it through the paired phone when connectivity returns. A private server transcribes the audio and turns each distinct thought into a card you can review.
+Idea Inbox is a voice notebook for Wear OS and Android. It works when the phone is out of reach: the watch saves the recording first, then sends it through the paired phone when connectivity returns. A private server transcribes the audio locally and turns each distinct thought into a structured card you can review, answer, or archive directly from your phone.
 
-[First recording](#first-recording) · [Build and install](#build-and-install) · [Connect the server](#connect-the-server) · [Privacy](#privacy) · [Operator guide](server/README.md)
+[Screenshots](#screenshots) · [First recording & widgets](#first-recording--widgets) · [How a note travels](#how-a-note-travels) · [Build and install](#build-and-install) · [Connect the server](#connect-the-server) · [Privacy](#privacy) · [Operator guide](server/README.md)
 
-> **Pilot status** — Local recording works without an account or server. The phone emulator and the server pipeline have been tested separately. End-to-end delivery on a physical watch and phone still needs verification.
+> **Pilot status** — Local recording works without an account or server. On mobile, you can browse previous recordings, replay audio offline, read transcripts, triage Hermes idea cards, and control sync and retention settings.
+
+## Screenshots
+
+> Place your screenshots in [`docs/screenshots/`](docs/screenshots/README.md) using the filenames below.
+
+### Mobile (Android)
+
+| Recordings & Search | Transcript & Hermes Cards | Settings & Sync Control |
+| :---: | :---: | :---: |
+| <img src="docs/screenshots/mobile-recordings.png" width="240" alt="Mobile recordings history" /> | <img src="docs/screenshots/mobile-detail.png" width="240" alt="Mobile recording transcript and cards" /> | <img src="docs/screenshots/mobile-settings.png" width="240" alt="Mobile settings screen" /> |
+
+### Watch (Galaxy Watch 8 Classic · Wear OS)
+
+| Wrist Capture / Watch Tile Widget |
+| :---: |
+| <img src="docs/screenshots/watch-capture.png" width="220" alt="Galaxy Watch 8 Classic capture" /> |
 
 ## One recording, two decisions
 
@@ -19,18 +35,28 @@ Idea Inbox is a voice notebook for Wear OS and Android. It works when the phone 
 
 This example illustrates the distinction between asking for research and thinking out loud. Hermes drafts a plan for explicit research requests and assesses other ideas without executing them. It does **not** browse for sources, schedule work or write notes into long-term memory. Each interpretation keeps a quote from the transcript so you can check it against what the model heard.
 
-## First recording
+## First recording & widgets
 
-1. Open **Idea Inbox** on either device. Grant microphone access the first time. On a watch, assign the app to a Home-button shortcut if your firmware supports it.
-2. Wait for the vibration and **Recording** before speaking. No button needs to stay pressed. If the OS resumes the app instead of starting a recording, tap **Record**.
-3. Tap **Stop & save**. The second vibration confirms a local save. Recordings stop at five minutes. **Discard** asks for confirmation.
+### On your watch (Galaxy Watch 8 Classic / Wear OS)
+1. **Add the Watch Tile (Widget):** swipe left from your watch face → **Add tile** → **Idea Inbox**. Tapping **Record Idea** wakes the watch and starts recording immediately.
+2. **Optional Watch Face Complication or Button Shortcut:**
+   - Long-press your watch face → **Customize** → assign a complication slot to **Idea Inbox Record** for one-tap capture straight from the watch face.
+   - Or assign **Idea Inbox** to **Home button → Double press** (or set Idea Inbox as the watch digital assistant for **Home button → Press and hold**).
+3. Wait for the short vibration (`45 ms`) and **● RECORDING** timer before speaking. Tap **Stop & save**—the second vibration (`100 ms`) confirms a durable local save.
 
-| Screen | Meaning |
+### On your phone
+1. Opening **Idea Inbox** opens your **Recordings** inbox without turning on the microphone (auto-record on launch can be enabled in **Settings** if preferred).
+2. Add the **Idea Inbox Home Screen Widget** for a one-tap **● Record** button alongside a live count of recordings and open cards.
+3. Tap any recording to play back the audio (from local phone cache or streamed over HTTPS from your server), copy/share the full transcript, retry failed transcriptions, or answer clarification questions on Hermes **Idea Cards**.
+
+| Status badge | Meaning |
 | :--- | :--- |
-| **Saved here** | The device has a local recording. You can put your wrist down. |
-| **Local only** | Sync is off. The recording stays on this device. |
-| **Awaiting receipt** | The watch has started the transfer and is keeping its copy. |
-| **Server received** | The server acknowledged storage. Transcription and interpretation are separate steps. |
+| **Local only** | Sync is off or unconfigured. The recording stays on this device. |
+| **Queued** | Waiting for network or paired phone transfer. |
+| **Awaiting receipt** | The watch has started the transfer and is keeping its copy until the server confirms storage. |
+| **Server received** | The server stored the M4A capture; waiting for the next Whisper / Hermes worker tick. |
+| **Transcribed / N cards** | Local `faster-whisper` and Hermes finished processing and synced back to your phone. |
+| **Needs answer** | Hermes has a single clarification question ready for you to answer in the app. |
 
 > [!IMPORTANT]
 > Do not clear app storage or uninstall with queued recordings. An interrupted `.part` file is not uploaded and may not be recoverable.
@@ -39,11 +65,13 @@ This example illustrates the distinction between asking for research and thinkin
 
 ```mermaid
 flowchart LR
-    W[Wear OS] -->|Opt-in relay| P[Android phone]
-    P -->|HTTPS upload| D[(Private inbox)]
-    D --> T[Local Whisper]
-    T --> H[Hermes interpretation]
-    H --> R[Review cards]
+    W[Wear OS / Tile Widget] -->|Opt-in relay| P[Android Phone]
+    P -->|PUT M4A over HTTPS| D[(Private SQLite Inbox)]
+    D --> T[Local faster-whisper]
+    T --> H[Hermes Interpretation]
+    H --> R[Idea Cards]
+    D -->|GET transcripts & cards| P
+    P -->|Answer / Archive / Share| R
     R -. Explicitly shared .-> B[Paperband briefing]
 ```
 
@@ -55,15 +83,15 @@ Use **JDK 17**, **Android SDK 36**, and the included Gradle wrapper. Both apps t
 
 | Target | Build a signed release¹ | Install with only that device connected |
 | :--- | :--- | :--- |
-| Phone | `.\gradlew.bat assemblePhoneRelease` | `.\gradlew.bat installPhoneRelease` |
-| Watch | `.\gradlew.bat assembleWearRelease` | `.\gradlew.bat installWearRelease` |
+| Phone | `.\gradlew.bat --no-configuration-cache assemblePhoneRelease` | `.\gradlew.bat --no-configuration-cache installPhoneRelease` |
+| Watch | `.\gradlew.bat --no-configuration-cache assembleWearRelease` | `.\gradlew.bat --no-configuration-cache installWearRelease` |
 
 ¹ Release signing requires the local key described below. On another machine, use `.\gradlew.bat assembleDebug` to build both test APKs with the same debug key.
 
 **Both devices connected?** Build once and target each serial explicitly. Replace `PHONE_SERIAL` and `WATCH_SERIAL` with the corresponding values from `adb devices -l`.
 
 ```powershell
-.\gradlew.bat assemblePhoneRelease assembleWearRelease
+.\gradlew.bat --no-configuration-cache assemblePhoneRelease assembleWearRelease
 adb devices -l
 adb -s PHONE_SERIAL install -r app/build/outputs/apk/phone/release/app-phone-release.apk
 adb -s WATCH_SERIAL install -r app/build/outputs/apk/wear/release/app-wear-release.apk
@@ -74,47 +102,47 @@ adb -s WATCH_SERIAL install -r app/build/outputs/apk/wear/release/app-wear-relea
 
 The two flavors share the package ID `app.ideainbox.capture`. Wear Data Layer requires matching signing certificates. Install one flavor per device and never mix debug and release across the pair.
 
-Gradle looks under `%USERPROFILE%\.android\ideainbox\` for `release.p12` (PKCS12, alias `ideainbox`) and `password.dpapi` (raw random bytes protected with Windows CurrentUser DPAPI; the password is their Base64 representation). Keep the configuration cache off when signing. Without those files, release builds are unsigned and the release install tasks are unavailable.
+Gradle looks under `%USERPROFILE%\.android\ideainbox\` for `release.p12` (PKCS12, alias `ideainbox`) and `password.dpapi` (raw random bytes protected with Windows CurrentUser DPAPI; the password is their Base64 representation). Keep the configuration cache off (`--no-configuration-cache`) when signing. Without those files, release builds are unsigned and the release install tasks are unavailable.
 
-Run `.\gradlew.bat :app:signingReport` to compare the two release certificate fingerprints. A debug install cannot be updated in place with a different signer. Preserve all pending notes before removing it. Keep a secure backup of the keystore and its recoverable password outside Git; copying the DPAPI file alone will not restore access on another machine.
+Run `.\gradlew.bat --no-configuration-cache :app:signingReport` to compare the two release certificate fingerprints. A debug install cannot be updated in place with a different signer. Preserve all pending notes before removing it. Keep a secure backup of the keystore and its recoverable password outside Git; copying the DPAPI file alone will not restore access on another machine.
 
 </details>
 
 ## Connect the server
 
-**For operators:** follow the [Linux server guide](server/README.md) to provision the upload token, private database and processing worker. The API listens on `127.0.0.1:8787` by default. This is a server-local address, **not** a URL to enter on your phone. Provide a trusted HTTPS endpoint with request limits before pairing.
+**For operators:** follow the [Linux server guide](server/README.md) to provision `IDEA_UPLOAD_TOKEN`, the private SQLite database and the processing worker. The API listens on `127.0.0.1:8787` by default. This is a server-local address, **not** a URL to enter on your phone. Provide a trusted HTTPS reverse proxy with request limits before pairing.
 
-**On the phone:** open **Setup**, enter the HTTPS base URL without `/v1/ideas` and the dedicated upload token, then tap **Save & sync**. Do not use a Hermes or Paperband administrator credential.
+**On the phone:** open **Settings**, enter the HTTPS base URL without `/v1/ideas` and the bearer token, tap **Test connection** to verify latency and server status, then tap **Save & sync**. You can also adjust audio bitrate (`64` or `128 kbps`), max recording duration, haptics, auto-record behavior, and local audio retention (`Keep forever`, `30 days`, or `Server only`).
 
-**On the watch:** open **Setup → Enable sync**. This opts in existing queued recordings as well as future recordings. Only the phone needs the upload credential.
+**On the watch:** open **Setup** and toggle **Phone sync** on. This opts in existing queued recordings as well as future recordings. Only the phone holds the server token in Android Keystore.
 
-**To review:** use the [operator commands](server/README.md#private-operator-workflow) to list cards, answer a question by full ID, archive a card or share it with the optional briefing reader. A correction returns the card to private review. Review is currently a server-side workflow, not an Android inbox screen.
+**To review:** browse **Recordings** or **Idea Cards** directly in the Android app (or via the [server CLI commands](server/README.md#private-operator-workflow)) to read transcripts, answer clarification questions, archive cards, or toggle Paperband briefing sharing. Answering a clarification returns the card to `revisit` for the next worker tick and resets briefing sharing.
 
 ## Privacy
 
 | Boundary | Data involved |
 | :--- | :--- |
-| Watch → phone | Opt-in Wear Data Layer transfers may use Google cloud sync. |
-| Phone → server | The phone uses Android Keystore to protect its upload configuration. Audio travels over HTTPS and is retained in SQLite. |
-| Server → model | Speech recognition runs locally. The configured remote model receives transcript text, selected context, recent titles and relevant corrections. |
-| Inbox → Paperband | Only explicitly shared, open cards are eligible. The preview contains a short ID, title, type and clarification question, not audio or full transcripts. |
+| Watch → phone | Opt-in Wear Data Layer transfers may use Google cloud sync. Watch keeps its local copy until the phone receives a verified server receipt. |
+| Phone → server | The phone uses Android Keystore (AES-GCM) to protect its server URL and token. Audio, transcripts, and card actions travel over authenticated HTTPS and are retained in SQLite. |
+| Server → model | Speech recognition (`faster-whisper`) runs locally. The configured remote model receives transcript text, selected context, recent titles and relevant corrections. |
+| Inbox → Paperband | Only explicitly shared, open cards are eligible. The preview contains a short ID, title, type and clarification question, never audio or full transcripts. |
 
-There is no automatic expiration policy. Choose a retention and backup policy before recording sensitive material. Archiving a card does not erase its source audio.
+There is no automatic server expiration policy. Choose a server retention and backup policy before recording sensitive material. Removing cached audio on your phone or archiving a card does not erase source audio from the server SQLite database.
 
 ## Verify a setup
 
 ```powershell
-.\gradlew.bat lintPhoneRelease lintWearRelease
+.\gradlew.bat --no-configuration-cache lintPhoneRelease lintWearRelease
 ```
 
 ```bash
-# Linux, from the repository root
-python3 -m unittest discover -s server
+# Python server unit & integration suite
+python3 -m unittest discover -s server -v
 ```
 
 The [live smoke test](server/idea_smoke.py) uses synthetic speech, a disposable database and the configured model. It checks upload, retry, transcription, interpretation and the opt-in briefing preview without publishing a report.
 
-For a physical test, disconnect the watch, record a short non-sensitive note, then reconnect with the phone locked. Check that both queues drain and the server has **one capture and one transcript**. If the transfer stalls, check the app signatures, pairing, Google Play services and phone upload settings before retrying.
+For a physical test, disconnect the watch, record a short non-sensitive note from the Watch Tile widget, then reconnect with the phone locked. Check that both queues drain and the mobile app displays the synced capture, audio playback, and transcript.
 
 ---
 

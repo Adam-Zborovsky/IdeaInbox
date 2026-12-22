@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Voice thought waveform bars -->
+    <path
+        android:strokeColor="#6FD8B8"
+        android:strokeWidth="4.4"
+        android:strokeLineCap="round"
+        android:pathData="M38,44L38,52"/>
+    <path
+        android:strokeColor="#98E6CE"
+        android:strokeWidth="4.4"
+        android:strokeLineCap="round"
+        android:pathData="M46,36L46,55"/>
+    <path
+        android:strokeColor="#E4F7F1"
+        android:strokeWidth="4.8"
+        android:strokeLineCap="round"
+        android:pathData="M54,29L54,57"/>
+    <path
+        android:strokeColor="#98E6CE"
+        android:strokeWidth="4.4"
+        android:strokeLineCap="round"
+        android:pathData="M62,38L62,55"/>
+    <path
+        android:strokeColor="#6FD8B8"
+        android:strokeWidth="4.4"
+        android:strokeLineCap="round"
+        android:pathData="M70,44L70,52"/>
+
+    <!-- Inbox cradle tray -->
+    <path
+        android:fillColor="#98E6CE"
+        android:pathData="M31,61C31,59.34 32.34,58 34,58L44.5,58C45.7,58 46.78,58.72 47.25,59.82L48.35,62.4C48.82,63.5 49.9,64.22 51.1,64.22L56.9,64.22C58.1,64.22 59.18,63.5 59.65,62.4L60.75,59.82C61.22,58.72 62.3,58 63.5,58L74,58C75.66,58 77,59.34 77,61L77,70C77,73.87 73.87,77 70,77L38,77C34.13,77 31,73.87 31,70Z"/>
+    <!-- Subtle inner lip depth on tray -->
+    <path
+        android:fillColor="#062E24"
+        android:fillAlpha="0.24"
+        android:pathData="M35,69L73,69C73,71.21 71.21,73 69,73L39,73C36.79,73 35,71.21 35,69Z"/>
+</vector>
