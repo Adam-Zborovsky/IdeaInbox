@@ -236,6 +236,22 @@ class IdeaIngestIntegrationTests(unittest.TestCase):
         self.assertEqual((status, json.loads(raw)["status"]), (200, "queued_retry"))
         self.assertIsNone(self.database_row("SELECT id FROM transcripts WHERE id = ?", (CAPTURE_ID,)))
 
+        # Accidental capture processed with zero cards reports stage == 'ignored'
+        conn = sqlite3.connect(self.db_path)
+        try:
+            conn.execute("DELETE FROM ideas WHERE capture = ?", (CAPTURE_ID,))
+            conn.execute(
+                "INSERT OR REPLACE INTO transcripts (id, text, status, language, attempts) VALUES (?, ?, ?, ?, ?)",
+                (CAPTURE_ID, "Oops, clicked by mistake.", "ready", "en", 1),
+            )
+            conn.execute("INSERT OR IGNORE INTO idea_batches VALUES (?)", (CAPTURE_ID,))
+            conn.commit()
+        finally:
+            conn.close()
+        status, raw, _ = self.api("GET", f"/v1/ideas/{CAPTURE_ID}")
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(raw)["stage"], "ignored")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

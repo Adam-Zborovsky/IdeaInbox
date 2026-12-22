@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="18dp"
+    android:height="18dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Optically nudged +1px right per better-ui optical alignment rule for play triangles -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M8.5,6.2c0,-0.8 0.88,-1.28 1.56,-0.85l9.1,5.8c0.63,0.4 0.63,1.3 0,1.7l-9.1,5.8c-0.68,0.43 -1.56,-0.05 -1.56,-0.85z"/>
+</vector>

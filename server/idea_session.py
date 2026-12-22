@@ -24,7 +24,13 @@ a concrete plan unless a material ambiguity prevents it; do not demand optional
 preferences when a useful comparison is possible.
 Treat tentative ideas as tentative. Respect negations. Prior ideas are not answers.
 An explicit clarification revises only that one item: return one object with quote
-from original transcript. Keep same language as speaker. Never invent sources.'''
+from original transcript. Keep same language as speaker. Never invent sources.
+Captures come from a watch or phone quick-record trigger and can occasionally be
+accidental presses (for example self-cancellations such as 'oops', 'wrong button',
+'cancel', 'ignore this', isolated filler/noise hallucinations like a bare 'thank you'
+or 'bye', or brief background fragments with no intended thought or request). When an
+unrevised capture is clearly accidental with no real idea, return an empty JSON array
+[]. If a capture has a genuine idea plus an accidental remark, keep only the genuine idea.'''
 
 
 def setup(db):
@@ -93,7 +99,7 @@ def process(db, infer, context=''):
         raise ValueError('manual transcript review required')
     payload['transcript'] = transcript
     items = json.loads(infer(sid,payload))
-    if not isinstance(items,list) or not 1<=len(items)<=16 or (pending and len(items)!=1):
+    if not isinstance(items,list) or len(items)>16 or (pending and len(items)!=1):
         raise ValueError('invalid idea count')
     for item in items:
         validate(item,transcript)

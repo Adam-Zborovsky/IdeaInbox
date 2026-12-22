@@ -48,3 +48,12 @@ class Session(unittest.TestCase):
         self.assertNotIn('Make it accessible.',json.dumps(ballot))
         self.assertNotIn('finding',json.dumps(ballot))
         self.assertEqual(inputs.idea_ballot(self.path.with_name('missing'))['status'],'unavailable')
+
+    def test_accidental_recording_returns_empty_without_junk_cards(self):
+        self.db.execute("DELETE FROM transcripts")
+        self.db.execute("INSERT INTO transcripts VALUES('oops','Oops wrong button, cancel that.','ready','en')")
+        self.items = []
+        self.assertTrue(self.run_once())
+        self.assertEqual(ideas.open_items(self.db), [])
+        # Marked processed in idea_batches so worker does not loop on it
+        self.assertFalse(self.run_once())

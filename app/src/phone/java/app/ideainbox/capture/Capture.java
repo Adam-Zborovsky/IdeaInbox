@@ -25,8 +25,6 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowInsets;
-import android.window.OnBackInvokedCallback;
-import android.window.OnBackInvokedDispatcher;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
@@ -37,6 +35,8 @@ import android.widget.SeekBar;
 import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
+import android.window.OnBackInvokedCallback;
+import android.window.OnBackInvokedDispatcher;
 import java.io.File;
 import java.util.List;
 import java.util.Locale;
@@ -44,6 +44,8 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public class Capture extends Activity {
+    static final String EXTRA_OPEN_RECORDING_ID = "open_recording_id";
+
     private static final int TAB_RECORDINGS = 0;
     private static final int TAB_CARDS = 1;
     private static final int TAB_SETTINGS = 2;
@@ -62,20 +64,30 @@ public class Capture extends Activity {
     private Object backCallbackObj = null;
     private boolean backCallbackRegistered = false;
 
-    // Root containers kept stable so search input never loses focus
+    // Pre-recording countdown state (prevents accidental instant mic start)
+    private boolean countdownActive = false;
+    private long countdownDeadlineMs = 0L;
+    private long countdownTotalMs = 3000L;
+    private TextView countdownLabelView;
+    private View countdownFillBar;
+    private int countdownTrackWidthPx = 0;
+
+    // Stable root containers so search input never drops focus
     private LinearLayout rootShell;
     private TextView headerSubtitle;
-    private TextView syncPillView;
+    private LinearLayout syncPillBox;
+    private ImageView syncPillIcon;
+    private TextView syncPillText;
     private LinearLayout tabsRow;
     private LinearLayout searchAndFilterBox;
     private EditText searchInput;
-    private TextView clearSearchBtn;
+    private ImageView clearSearchBtn;
     private LinearLayout filterChipsRow;
     private ScrollView contentScroll;
     private LinearLayout contentContainer;
     private LinearLayout bottomDock;
 
-    // Live recorder dock references for 120ms updates without rebuilding layout
+    // Live recorder dock references
     private TextView liveTimerView;
     private final View[] waveBars = new View[16];
     private final float[] waveLevels = new float[16];
@@ -85,13 +97,39 @@ public class Capture extends Activity {
     private String playingRecordingId = null;
     private boolean playerPrepared = false;
     private boolean userSeeking = false;
-    private TextView detailPlayBtn;
+    private LinearLayout detailPlayChip;
     private TextView detailTimeLabel;
     private SeekBar detailSeekBar;
 
     private final Runnable liveTicker = new Runnable() {
         @Override
         public void run() {
+            if (countdownActive) {
+                long remainingMs = countdownDeadlineMs - SystemClock.elapsedRealtime();
+                if (remainingMs <= 0L) {
+                    countdownActive = false;
+                    rebuildBottomDock();
+                    startMicrophoneImmediate();
+                } else {
+                    int secLeft = Math.max(1, (int) Math.ceil(remainingMs / 1000.0));
+                    if (countdownLabelView != null) {
+                        countdownLabelView.setText("Starting microphone in " + secLeft + "s");
+                    }
+                    if (countdownFillBar != null) {
+                        View parent = (View) countdownFillBar.getParent();
+                        int maxW = parent != null ? parent.getWidth() : countdownTrackWidthPx;
+                        if (maxW > 0) {
+                            float frac = Math.max(0f, Math.min(1f, remainingMs / (float) countdownTotalMs));
+                            ViewGroup.LayoutParams lp = countdownFillBar.getLayoutParams();
+                            lp.width = Math.max(UiTheme.dp(Capture.this, 4), Math.round(maxW * frac));
+                            countdownFillBar.setLayoutParams(lp);
+                        }
+                    }
+                    ui.postDelayed(this, 45L);
+                    return;
+                }
+            }
+
             boolean nowActive = Recorder.active;
             if (nowActive != wasRecorderActive) {
                 wasRecorderActive = nowActive;
@@ -120,7 +158,7 @@ public class Capture extends Activity {
                 }
             }
             updatePlaybackUi();
-            ui.postDelayed(this, Recorder.active ? 130L : 350L);
+            ui.postDelayed(this, Recorder.active ? 120L : 320L);
         }
     };
 
@@ -150,15 +188,23 @@ public class Capture extends Activity {
 
     private void handleLaunchIntent(Intent intent, boolean coldStart) {
         if (intent == null) return;
+        String openId = intent.getStringExtra(EXTRA_OPEN_RECORDING_ID);
+        if (openId != null && !openId.isEmpty()) {
+            cancelCountdown(false);
+            detailRecordingId = openId;
+            activeTab = TAB_RECORDINGS;
+            refreshChromeAndContent();
+            return;
+        }
         String action = intent.getAction();
         if (Vault.ACTION_RECORD.equals(action)) {
             detailRecordingId = null;
             activeTab = TAB_RECORDINGS;
             refreshChromeAndContent();
-            if (!Recorder.active) startRecording();
+            if (!Recorder.active) requestRecordingWithTimer();
         } else if (coldStart && Intent.ACTION_MAIN.equals(action)
                 && Vault.autoRecordOnLaunch(this, false) && !Recorder.active) {
-            startRecording();
+            requestRecordingWithTimer();
         }
     }
 
@@ -193,6 +239,7 @@ public class Capture extends Activity {
 
     @Override
     protected void onDestroy() {
+        cancelCountdown(false);
         syncBackCallback(false);
         releasePlayer();
         bg.shutdownNow();
@@ -200,10 +247,14 @@ public class Capture extends Activity {
     }
 
     private boolean hasInternalBackState() {
-        return detailRecordingId != null || !searchQuery.isEmpty() || activeTab != TAB_RECORDINGS;
+        return countdownActive || detailRecordingId != null || !searchQuery.isEmpty() || activeTab != TAB_RECORDINGS;
     }
 
     private boolean handleInternalBack() {
+        if (countdownActive) {
+            cancelCountdown(true);
+            return true;
+        }
         if (detailRecordingId != null) {
             releasePlayer();
             detailRecordingId = null;
@@ -264,11 +315,11 @@ public class Capture extends Activity {
         header.setPadding(UiTheme.dp(this, 18), UiTheme.dp(this, 14), UiTheme.dp(this, 18), UiTheme.dp(this, 10));
 
         FrameLayout iconBadge = new FrameLayout(this);
-        iconBadge.setBackground(UiTheme.box(this, UiTheme.MINT_DIM_BG, 12f, UiTheme.STROKE_STRONG, 1f));
+        iconBadge.setBackground(UiTheme.box(this, UiTheme.MINT_DIM_BG, 11f, UiTheme.STROKE_STRONG, 1f));
         ImageView iconImg = new ImageView(this);
         iconImg.setImageResource(R.drawable.ic_mic_tile);
         FrameLayout.LayoutParams ilp = new FrameLayout.LayoutParams(
-                UiTheme.dp(this, 22), UiTheme.dp(this, 22), Gravity.CENTER);
+                UiTheme.dp(this, 21), UiTheme.dp(this, 21), Gravity.CENTER);
         iconBadge.addView(iconImg, ilp);
         header.addView(iconBadge, new LinearLayout.LayoutParams(UiTheme.dp(this, 38), UiTheme.dp(this, 38)));
         header.addView(UiTheme.spacer(this, 12, 1));
@@ -286,18 +337,29 @@ public class Capture extends Activity {
         headerSubtitle.setTextColor(UiTheme.TEXT_SECONDARY);
         headerSubtitle.setSingleLine(true);
         headerSubtitle.setEllipsize(TextUtils.TruncateAt.END);
+        UiTheme.applyTabularNums(headerSubtitle);
         titleCol.addView(headerSubtitle);
 
         header.addView(titleCol, new LinearLayout.LayoutParams(0, -2, 1f));
         header.addView(UiTheme.spacer(this, 8, 1));
 
-        syncPillView = new TextView(this);
-        syncPillView.setTextSize(12f);
-        syncPillView.setTypeface(UiTheme.SANS_MEDIUM);
-        syncPillView.setGravity(Gravity.CENTER);
-        syncPillView.setPadding(UiTheme.dp(this, 12), UiTheme.dp(this, 7), UiTheme.dp(this, 12), UiTheme.dp(this, 7));
-        syncPillView.setOnClickListener(v -> {
+        syncPillBox = UiTheme.row(this, Gravity.CENTER_VERTICAL);
+        syncPillBox.setPadding(UiTheme.dp(this, 11), UiTheme.dp(this, 7), UiTheme.dp(this, 12), UiTheme.dp(this, 7));
+        syncPillBox.setClickable(true);
+        syncPillBox.setFocusable(true);
+        UiTheme.attachPressScale(syncPillBox);
+        syncPillIcon = UiTheme.icon(this, R.drawable.ic_sync, 13.5f, UiTheme.MINT_BRIGHT);
+        syncPillBox.addView(syncPillIcon);
+        syncPillBox.addView(UiTheme.spacer(this, 5.5f, 1));
+        syncPillText = new TextView(this);
+        syncPillText.setTextSize(12f);
+        syncPillText.setTypeface(UiTheme.SANS_MEDIUM);
+        syncPillText.setSingleLine(true);
+        UiTheme.applyTabularNums(syncPillText);
+        syncPillBox.addView(syncPillText);
+        syncPillBox.setOnClickListener(v -> {
             if (!Vault.hasConfig(this)) {
+                cancelCountdown(false);
                 detailRecordingId = null;
                 activeTab = TAB_SETTINGS;
                 refreshChromeAndContent();
@@ -305,10 +367,10 @@ public class Capture extends Activity {
                 triggerBackgroundSync(true);
             }
         });
-        header.addView(syncPillView, new LinearLayout.LayoutParams(-2, -2));
+        header.addView(syncPillBox, new LinearLayout.LayoutParams(-2, -2));
         rootShell.addView(header, new LinearLayout.LayoutParams(-1, -2));
 
-        // 2. Segmented Tabs Row
+        // 2. Segmented Tabs Row (concentric: 14dp outer - 4dp pad = 10dp inner tab)
         tabsRow = UiTheme.row(this, Gravity.CENTER_VERTICAL);
         tabsRow.setBackground(UiTheme.box(this, UiTheme.BG_ELEVATED, 14f, UiTheme.STROKE_SUBTLE, 1f));
         LinearLayout.LayoutParams tabsLp = new LinearLayout.LayoutParams(-1, -2);
@@ -316,7 +378,7 @@ public class Capture extends Activity {
         tabsRow.setPadding(UiTheme.dp(this, 4), UiTheme.dp(this, 4), UiTheme.dp(this, 4), UiTheme.dp(this, 4));
         rootShell.addView(tabsRow, tabsLp);
 
-        // 3. Persistent Search + Filter Bar (shown on Recordings & Idea Cards list views)
+        // 3. Persistent Search + Filter Bar
         searchAndFilterBox = UiTheme.col(this);
         searchAndFilterBox.setPadding(UiTheme.dp(this, 18), 0, UiTheme.dp(this, 18), UiTheme.dp(this, 8));
 
@@ -324,11 +386,7 @@ public class Capture extends Activity {
         searchBar.setBackground(UiTheme.box(this, UiTheme.BG_INPUT, 12f, UiTheme.STROKE_SUBTLE, 1f));
         searchBar.setPadding(UiTheme.dp(this, 12), UiTheme.dp(this, 2), UiTheme.dp(this, 8), UiTheme.dp(this, 2));
 
-        TextView lens = new TextView(this);
-        lens.setText("⌕");
-        lens.setTextSize(16f);
-        lens.setTextColor(UiTheme.TEXT_MUTED);
-        searchBar.addView(lens);
+        searchBar.addView(UiTheme.icon(this, R.drawable.ic_search, 16f, UiTheme.TEXT_MUTED));
         searchBar.addView(UiTheme.spacer(this, 8, 1));
 
         searchInput = new EditText(this);
@@ -336,10 +394,10 @@ public class Capture extends Activity {
         searchInput.setHint("Search transcripts, titles, plans…");
         searchInput.setHintTextColor(UiTheme.TEXT_MUTED);
         searchInput.setTextColor(UiTheme.TEXT_PRIMARY);
-        searchInput.setTextSize(14f);
+        searchInput.setTextSize(15f);
         searchInput.setSingleLine(true);
         searchInput.setTextDirection(View.TEXT_DIRECTION_FIRST_STRONG);
-        searchInput.setPadding(0, UiTheme.dp(this, 8), 0, UiTheme.dp(this, 8));
+        searchInput.setPadding(0, UiTheme.dp(this, 9), 0, UiTheme.dp(this, 9));
         searchInput.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
             @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
@@ -356,14 +414,15 @@ public class Capture extends Activity {
         });
         searchBar.addView(searchInput, new LinearLayout.LayoutParams(0, -2, 1f));
 
-        clearSearchBtn = new TextView(this);
-        clearSearchBtn.setText("✕");
-        clearSearchBtn.setTextSize(13f);
-        clearSearchBtn.setTextColor(UiTheme.TEXT_SECONDARY);
-        clearSearchBtn.setPadding(UiTheme.dp(this, 8), UiTheme.dp(this, 6), UiTheme.dp(this, 8), UiTheme.dp(this, 6));
+        clearSearchBtn = new ImageView(this);
+        clearSearchBtn.setImageResource(R.drawable.ic_close);
+        clearSearchBtn.setColorFilter(UiTheme.TEXT_SECONDARY, PorterDuff.Mode.SRC_IN);
+        clearSearchBtn.setContentDescription("Clear search");
+        int cp = UiTheme.dp(this, 7);
+        clearSearchBtn.setPadding(cp, cp, cp, cp);
         clearSearchBtn.setVisibility(View.GONE);
         clearSearchBtn.setOnClickListener(v -> searchInput.setText(""));
-        searchBar.addView(clearSearchBtn);
+        searchBar.addView(clearSearchBtn, new LinearLayout.LayoutParams(UiTheme.dp(this, 30), UiTheme.dp(this, 30)));
         searchAndFilterBox.addView(searchBar, new LinearLayout.LayoutParams(-1, -2));
 
         HorizontalScrollView chipScroll = new HorizontalScrollView(this);
@@ -380,7 +439,7 @@ public class Capture extends Activity {
         contentScroll = new ScrollView(this);
         contentScroll.setFillViewport(true);
         contentContainer = UiTheme.col(this);
-        contentContainer.setPadding(UiTheme.dp(this, 18), UiTheme.dp(this, 4), UiTheme.dp(this, 18), UiTheme.dp(this, 20));
+        contentContainer.setPadding(UiTheme.dp(this, 18), UiTheme.dp(this, 4), UiTheme.dp(this, 18), UiTheme.dp(this, 22));
         contentScroll.addView(contentContainer, new FrameLayout.LayoutParams(-1, -2));
         rootShell.addView(contentScroll, new LinearLayout.LayoutParams(-1, 0, 1f));
 
@@ -413,43 +472,52 @@ public class Capture extends Activity {
 
     private void updateHeaderStatus() {
         InboxDb.Stats stats = InboxDb.get(this).getStats(this);
-        String sub = stats.totalRecordings + (stats.totalRecordings == 1 ? " recording" : " recordings");
+        String sub = stats.totalRecordings == 1 ? "1 recording" : (stats.totalRecordings + " recordings");
         if (stats.clarificationsNeeded > 0) {
-            sub += " · " + stats.clarificationsNeeded + " need" + (stats.clarificationsNeeded == 1 ? "s" : "") + " answer";
+            sub += " · " + (stats.clarificationsNeeded == 1
+                    ? "1 needs answer"
+                    : (stats.clarificationsNeeded + " need answer"));
         } else if (stats.openCards > 0) {
-            sub += " · " + stats.openCards + " open card" + (stats.openCards == 1 ? "" : "s");
+            sub += " · " + (stats.openCards == 1 ? "1 open card" : (stats.openCards + " open cards"));
         }
         headerSubtitle.setText(sub);
 
+        int fg;
         if (syncing) {
-            syncPillView.setText("Syncing…");
-            syncPillView.setTextColor(UiTheme.MINT);
-            syncPillView.setBackground(UiTheme.box(this, UiTheme.MINT_DIM_BG, 999f, UiTheme.STROKE_STRONG, 1f));
+            fg = UiTheme.MINT;
+            syncPillIcon.setVisibility(View.VISIBLE);
+            syncPillText.setText("Syncing…");
+            syncPillBox.setBackground(UiTheme.box(this, UiTheme.MINT_DIM_BG, 999f, UiTheme.STROKE_STRONG, 1f));
         } else if (!Vault.hasConfig(this)) {
-            syncPillView.setText("Setup sync");
-            syncPillView.setTextColor(UiTheme.AMBER_FG);
-            syncPillView.setBackground(UiTheme.rippleBox(this, UiTheme.AMBER_BG, 999f, UiTheme.AMBER_STROKE, 1f, 0x33FFFFFF));
+            fg = UiTheme.AMBER_FG;
+            syncPillIcon.setVisibility(View.GONE);
+            syncPillText.setText("Set up sync");
+            syncPillBox.setBackground(UiTheme.rippleBox(this, UiTheme.AMBER_BG, 999f, UiTheme.AMBER_STROKE, 1f, 0x33FFFFFF));
         } else if (!Vault.syncEnabled(this)) {
-            syncPillView.setText("Sync paused");
-            syncPillView.setTextColor(UiTheme.AMBER_FG);
-            syncPillView.setBackground(UiTheme.rippleBox(this, UiTheme.AMBER_BG, 999f, UiTheme.AMBER_STROKE, 1f, 0x33FFFFFF));
+            fg = UiTheme.AMBER_FG;
+            syncPillIcon.setVisibility(View.GONE);
+            syncPillText.setText("Sync paused");
+            syncPillBox.setBackground(UiTheme.rippleBox(this, UiTheme.AMBER_BG, 999f, UiTheme.AMBER_STROKE, 1f, 0x33FFFFFF));
         } else if (stats.pendingUploads > 0) {
-            syncPillView.setText("↻ " + stats.pendingUploads + " queued");
-            syncPillView.setTextColor(UiTheme.AMBER_FG);
-            syncPillView.setBackground(UiTheme.rippleBox(this, UiTheme.AMBER_BG, 999f, UiTheme.AMBER_STROKE, 1f, 0x33FFFFFF));
+            fg = UiTheme.AMBER_FG;
+            syncPillIcon.setVisibility(View.VISIBLE);
+            syncPillText.setText(stats.pendingUploads + " queued");
+            syncPillBox.setBackground(UiTheme.rippleBox(this, UiTheme.AMBER_BG, 999f, UiTheme.AMBER_STROKE, 1f, 0x33FFFFFF));
         } else {
+            fg = UiTheme.MINT_BRIGHT;
+            syncPillIcon.setVisibility(View.VISIBLE);
             long last = Vault.prefs(this).getLong("last_sync_ms", 0L);
-            String label = last > 0 ? "↻ " + UiTheme.formatRelativeAgo(last) : "↻ Sync";
-            syncPillView.setText(label);
-            syncPillView.setTextColor(UiTheme.MINT_BRIGHT);
-            syncPillView.setBackground(UiTheme.rippleBox(this, UiTheme.BG_CARD, 999f, UiTheme.STROKE_SUBTLE, 1f, 0x3398E6CE));
+            syncPillText.setText(last > 0 ? UiTheme.formatRelativeAgo(last) : "Sync");
+            syncPillBox.setBackground(UiTheme.rippleBox(this, UiTheme.BG_CARD, 999f, UiTheme.STROKE_SUBTLE, 1f, 0x3398E6CE));
         }
+        syncPillText.setTextColor(fg);
+        syncPillIcon.setColorFilter(fg, PorterDuff.Mode.SRC_IN);
     }
 
     private void rebuildTabs() {
         tabsRow.removeAllViews();
         InboxDb.Stats stats = InboxDb.get(this).getStats(this);
-        String cardsLabel = stats.openCards > 0 ? "Idea Cards (" + stats.openCards + ")" : "Idea Cards";
+        String cardsLabel = stats.openCards > 0 ? "Idea cards (" + stats.openCards + ")" : "Idea cards";
         String[] labels = new String[]{"Recordings", cardsLabel, "Settings"};
         for (int i = 0; i < labels.length; i++) {
             final int tabIdx = i;
@@ -460,6 +528,7 @@ public class Capture extends Activity {
             tab.setTypeface(UiTheme.SANS_MEDIUM);
             tab.setGravity(Gravity.CENTER);
             tab.setSingleLine(true);
+            UiTheme.applyTabularNums(tab);
             tab.setTextColor(sel ? UiTheme.ON_MINT : UiTheme.TEXT_SECONDARY);
             tab.setBackground(sel
                     ? UiTheme.box(this, UiTheme.MINT, 10f, 0, 0)
@@ -467,6 +536,9 @@ public class Capture extends Activity {
             tab.setPadding(UiTheme.dp(this, 8), UiTheme.dp(this, 9), UiTheme.dp(this, 8), UiTheme.dp(this, 9));
             tab.setOnClickListener(v -> {
                 if (activeTab != tabIdx) {
+                    if (tabIdx == TAB_SETTINGS && countdownActive) {
+                        cancelCountdown(true);
+                    }
                     activeTab = tabIdx;
                     refreshChromeAndContent();
                 }
@@ -477,31 +549,31 @@ public class Capture extends Activity {
 
     private void rebuildFilterChips() {
         filterChipsRow.removeAllViews();
-        String[][] defs = activeTab == TAB_RECORDINGS
-                ? new String[][]{
-                        {"all", "All"},
-                        {"watch", "⌚ Watch"},
-                        {"phone", "📱 Phone"},
-                        {"pending", "Queued / Local"},
-                        {"ready", "Transcribed"},
-                        {"attention", "Needs Attention"}
+        Object[][] defs = activeTab == TAB_RECORDINGS
+                ? new Object[][]{
+                        {"all", "All", 0},
+                        {"watch", "Watch", R.drawable.ic_watch},
+                        {"phone", "Phone", R.drawable.ic_phone},
+                        {"pending", "Queued", 0},
+                        {"ready", "Transcribed", 0},
+                        {"attention", "Needs attention", 0}
                 }
-                : new String[][]{
-                        {"open", "Open"},
-                        {"clarify", "Needs Answer"},
-                        {"research", "Research Plans"},
-                        {"shared", "Shared"},
-                        {"archived", "Archived"}
+                : new Object[][]{
+                        {"open", "Open", 0},
+                        {"clarify", "Needs answer", 0},
+                        {"research", "Research plans", 0},
+                        {"shared", "Shared", 0},
+                        {"archived", "Archived", 0}
                 };
         String current = activeTab == TAB_RECORDINGS ? recordingFilter : cardFilter;
         for (int i = 0; i < defs.length; i++) {
-            final String key = defs[i][0];
+            final String key = (String) defs[i][0];
+            String label = (String) defs[i][1];
+            int iconRes = (Integer) defs[i][2];
             boolean sel = key.equals(current);
-            TextView chip = new TextView(this);
-            chip.setText(defs[i][1]);
-            chip.setTextSize(12.5f);
-            chip.setTypeface(UiTheme.SANS_MEDIUM);
-            chip.setTextColor(sel ? UiTheme.ON_MINT : UiTheme.TEXT_SECONDARY);
+            int fg = sel ? UiTheme.ON_MINT : UiTheme.TEXT_SECONDARY;
+
+            LinearLayout chip = UiTheme.row(this, Gravity.CENTER_VERTICAL);
             chip.setBackground(UiTheme.rippleBox(
                     this,
                     sel ? UiTheme.MINT : UiTheme.BG_CARD,
@@ -509,7 +581,21 @@ public class Capture extends Activity {
                     sel ? 0 : UiTheme.STROKE_SUBTLE,
                     sel ? 0f : 1f,
                     0x3398E6CE));
-            chip.setPadding(UiTheme.dp(this, 13), UiTheme.dp(this, 6), UiTheme.dp(this, 13), UiTheme.dp(this, 6));
+            chip.setPadding(UiTheme.dp(this, iconRes != 0 ? 11 : 13), UiTheme.dp(this, 6.5f),
+                    UiTheme.dp(this, 13), UiTheme.dp(this, 6.5f));
+            UiTheme.attachPressScale(chip);
+            if (iconRes != 0) {
+                chip.addView(UiTheme.icon(this, iconRes, 13f, fg));
+                chip.addView(UiTheme.spacer(this, 5, 1));
+            }
+            TextView tv = new TextView(this);
+            tv.setText(label);
+            tv.setTextSize(12.5f);
+            tv.setTypeface(UiTheme.SANS_MEDIUM);
+            tv.setTextColor(fg);
+            tv.setSingleLine(true);
+            chip.addView(tv);
+
             chip.setOnClickListener(v -> {
                 if (activeTab == TAB_RECORDINGS) recordingFilter = key;
                 else cardFilter = key;
@@ -525,41 +611,87 @@ public class Capture extends Activity {
     private void rebuildBottomDock() {
         bottomDock.removeAllViews();
         liveTimerView = null;
+        countdownLabelView = null;
+        countdownFillBar = null;
         for (int i = 0; i < waveBars.length; i++) waveBars[i] = null;
 
-        View topHairline = new View(this);
-        topHairline.setBackgroundColor(UiTheme.STROKE_SUBTLE);
-        bottomDock.addView(topHairline, new LinearLayout.LayoutParams(-1, 1));
-
         boolean live = Recorder.active;
-        if (!live && activeTab == TAB_SETTINGS && detailRecordingId == null) {
+        if (!live && !countdownActive && activeTab == TAB_SETTINGS && detailRecordingId == null) {
             bottomDock.setVisibility(View.GONE);
             return;
         }
         bottomDock.setVisibility(View.VISIBLE);
 
+        View topHairline = new View(this);
+        topHairline.setBackgroundColor(UiTheme.STROKE_SUBTLE);
+        bottomDock.addView(topHairline, new LinearLayout.LayoutParams(-1, 1));
+
         LinearLayout pad = UiTheme.col(this);
         pad.setPadding(UiTheme.dp(this, 18), UiTheme.dp(this, 12), UiTheme.dp(this, 18), UiTheme.dp(this, 14));
 
-        if (!live) {
-            TextView recBtn = new TextView(this);
-            recBtn.setText("●   Record new idea");
-            recBtn.setTextSize(15.5f);
-            recBtn.setTypeface(UiTheme.SANS_MEDIUM);
-            recBtn.setGravity(Gravity.CENTER);
-            recBtn.setTextColor(UiTheme.ON_MINT);
+        if (countdownActive) {
+            long rem = Math.max(0L, countdownDeadlineMs - SystemClock.elapsedRealtime());
+            int secLeft = Math.max(1, (int) Math.ceil(rem / 1000.0));
+
+            countdownLabelView = new TextView(this);
+            countdownLabelView.setText("Starting microphone in " + secLeft + "s");
+            countdownLabelView.setTextSize(14f);
+            countdownLabelView.setTypeface(UiTheme.SANS_MEDIUM);
+            countdownLabelView.setTextColor(UiTheme.AMBER_FG);
+            UiTheme.applyTabularNums(countdownLabelView);
+            pad.addView(countdownLabelView);
+            pad.addView(UiTheme.spacer(this, 1, 8));
+
+            FrameLayout track = new FrameLayout(this);
+            track.setBackground(UiTheme.box(this, UiTheme.BG_INPUT, 4f, UiTheme.STROKE_SUBTLE, 1f));
+            countdownFillBar = new View(this);
+            countdownFillBar.setBackground(UiTheme.box(this, UiTheme.AMBER_FG, 4f, 0, 0));
+            countdownTrackWidthPx = getResources().getDisplayMetrics().widthPixels - UiTheme.dp(this, 36);
+            track.addView(countdownFillBar, new FrameLayout.LayoutParams(countdownTrackWidthPx, UiTheme.dp(this, 6)));
+            pad.addView(track, new LinearLayout.LayoutParams(-1, UiTheme.dp(this, 6)));
+            pad.addView(UiTheme.spacer(this, 1, 11));
+
+            LinearLayout actions = UiTheme.row(this, Gravity.CENTER_VERTICAL);
+            LinearLayout cancelBtn = UiTheme.iconActionChip(this, R.drawable.ic_close, "Cancel", false, v -> cancelCountdown(true));
+            actions.addView(cancelBtn, new LinearLayout.LayoutParams(0, -2, 1f));
+            actions.addView(UiTheme.spacer(this, 10, 1));
+
+            LinearLayout startNowBtn = UiTheme.iconActionChip(this, R.drawable.ic_mic_tile, "Record now", true, v -> {
+                countdownActive = false;
+                syncBackCallback(hasInternalBackState());
+                rebuildBottomDock();
+                startMicrophoneImmediate();
+            });
+            actions.addView(startNowBtn, new LinearLayout.LayoutParams(0, -2, 1f));
+            pad.addView(actions);
+        } else if (!live) {
+            LinearLayout recBtn = UiTheme.row(this, Gravity.CENTER);
             recBtn.setBackground(UiTheme.rippleBox(this, UiTheme.MINT, 14f, 0, 0, 0x3304241C));
             recBtn.setPadding(UiTheme.dp(this, 16), UiTheme.dp(this, 14), UiTheme.dp(this, 16), UiTheme.dp(this, 14));
+            recBtn.setClickable(true);
+            recBtn.setFocusable(true);
+            UiTheme.attachPressScale(recBtn);
+            recBtn.addView(UiTheme.icon(this, R.drawable.ic_mic_tile, 18f, UiTheme.ON_MINT));
+            recBtn.addView(UiTheme.spacer(this, 9, 1));
+
+            TextView lbl = new TextView(this);
+            int delay = Vault.recordDelaySec(this);
+            lbl.setText(delay > 0 ? "Record new idea" : "Record new idea (instant)");
+            lbl.setTextSize(15.5f);
+            lbl.setTypeface(UiTheme.SANS_MEDIUM);
+            lbl.setTextColor(UiTheme.ON_MINT);
+            recBtn.addView(lbl);
+
             recBtn.setOnClickListener(v -> {
                 releasePlayer();
-                startRecording();
+                requestRecordingWithTimer();
             });
             pad.addView(recBtn, new LinearLayout.LayoutParams(-1, -2));
         } else {
             LinearLayout topRow = UiTheme.row(this, Gravity.CENTER_VERTICAL);
-            View redDot = new View(this);
-            redDot.setBackground(UiTheme.box(this, UiTheme.MINT, 99f, 0, 0));
-            topRow.addView(redDot, new LinearLayout.LayoutParams(UiTheme.dp(this, 10), UiTheme.dp(this, 10)));
+            View liveDot = new View(this);
+            liveDot.setBackground(UiTheme.box(this, UiTheme.MINT, 99f, 0, 0));
+            topRow.addView(liveDot, new LinearLayout.LayoutParams(UiTheme.dp(this, 9), UiTheme.dp(this, 9)));
             topRow.addView(UiTheme.spacer(this, 8, 1));
 
             liveTimerView = new TextView(this);
@@ -567,6 +699,7 @@ public class Capture extends Activity {
             liveTimerView.setTextSize(14f);
             liveTimerView.setTypeface(UiTheme.MONO);
             liveTimerView.setTextColor(UiTheme.TEXT_PRIMARY);
+            UiTheme.applyTabularNums(liveTimerView);
             topRow.addView(liveTimerView, new LinearLayout.LayoutParams(0, -2, 1f));
 
             LinearLayout meter = UiTheme.row(this, Gravity.CENTER_VERTICAL);
@@ -584,31 +717,41 @@ public class Capture extends Activity {
             pad.addView(UiTheme.spacer(this, 1, 10));
 
             LinearLayout actions = UiTheme.row(this, Gravity.CENTER_VERTICAL);
-            TextView discardBtn = new TextView(this);
-            discardBtn.setText("Discard");
-            discardBtn.setTextSize(14f);
-            discardBtn.setTypeface(UiTheme.SANS_MEDIUM);
-            discardBtn.setGravity(Gravity.CENTER);
-            discardBtn.setTextColor(UiTheme.CORAL_FG);
-            discardBtn.setBackground(UiTheme.rippleBox(this, UiTheme.CORAL_BG, 12f, UiTheme.CORAL_STROKE, 1f, 0x33FFFFFF));
-            discardBtn.setPadding(UiTheme.dp(this, 18), UiTheme.dp(this, 12), UiTheme.dp(this, 18), UiTheme.dp(this, 12));
+            LinearLayout discardBtn = UiTheme.row(this, Gravity.CENTER);
+            discardBtn.setBackground(UiTheme.rippleBox(this, UiTheme.CORAL_BG, 11f, UiTheme.CORAL_STROKE, 1f, 0x33FFFFFF));
+            discardBtn.setPadding(UiTheme.dp(this, 16), UiTheme.dp(this, 12), UiTheme.dp(this, 16), UiTheme.dp(this, 12));
+            discardBtn.setClickable(true);
+            discardBtn.setFocusable(true);
+            UiTheme.attachPressScale(discardBtn);
+            TextView dText = new TextView(this);
+            dText.setText("Discard");
+            dText.setTextSize(14f);
+            dText.setTypeface(UiTheme.SANS_MEDIUM);
+            dText.setTextColor(UiTheme.CORAL_FG);
+            discardBtn.addView(dText);
             discardBtn.setOnClickListener(v -> new AlertDialog.Builder(this)
-                    .setTitle("Discard recording?")
-                    .setMessage("This voice draft will be permanently deleted.")
-                    .setPositiveButton("Discard", (d, w) -> stopRecording("discard"))
-                    .setNegativeButton("Keep recording", null)
+                    .setTitle("Discard voice draft?")
+                    .setMessage("This recording will be deleted immediately.")
+                    .setPositiveButton("Discard draft", (d, w) -> stopRecording("discard"))
+                    .setNegativeButton("Continue recording", null)
                     .show());
             actions.addView(discardBtn, new LinearLayout.LayoutParams(-2, -2));
             actions.addView(UiTheme.spacer(this, 10, 1));
 
-            TextView saveBtn = new TextView(this);
-            saveBtn.setText("■   Stop & save");
-            saveBtn.setTextSize(15f);
-            saveBtn.setTypeface(UiTheme.SANS_MEDIUM);
-            saveBtn.setGravity(Gravity.CENTER);
-            saveBtn.setTextColor(UiTheme.ON_MINT);
-            saveBtn.setBackground(UiTheme.rippleBox(this, UiTheme.MINT, 12f, 0, 0, 0x3304241C));
+            LinearLayout saveBtn = UiTheme.row(this, Gravity.CENTER);
+            saveBtn.setBackground(UiTheme.rippleBox(this, UiTheme.MINT, 11f, 0, 0, 0x3304241C));
             saveBtn.setPadding(UiTheme.dp(this, 18), UiTheme.dp(this, 12), UiTheme.dp(this, 18), UiTheme.dp(this, 12));
+            saveBtn.setClickable(true);
+            saveBtn.setFocusable(true);
+            UiTheme.attachPressScale(saveBtn);
+            saveBtn.addView(UiTheme.icon(this, R.drawable.ic_stop, 16f, UiTheme.ON_MINT));
+            saveBtn.addView(UiTheme.spacer(this, 7, 1));
+            TextView sText = new TextView(this);
+            sText.setText("Stop and save");
+            sText.setTextSize(15f);
+            sText.setTypeface(UiTheme.SANS_MEDIUM);
+            sText.setTextColor(UiTheme.ON_MINT);
+            saveBtn.addView(sText);
             saveBtn.setOnClickListener(v -> stopRecording("save"));
             actions.addView(saveBtn, new LinearLayout.LayoutParams(0, -2, 1f));
             pad.addView(actions);
@@ -637,13 +780,17 @@ public class Capture extends Activity {
     private void renderRecordingsList() {
         List<InboxDb.RecordingItem> items = InboxDb.get(this).listRecordings(this, searchQuery, recordingFilter);
         if (items.isEmpty()) {
+            boolean filtered = !searchQuery.isEmpty() || !"all".equals(recordingFilter);
             contentContainer.addView(buildEmptyState(
-                    searchQuery.isEmpty() && "all".equals(recordingFilter)
-                            ? "No recordings yet"
-                            : "No matching recordings",
-                    searchQuery.isEmpty() && "all".equals(recordingFilter)
-                            ? "Record a thought from your Galaxy Watch 8 Classic or tap Record below. Voice notes are saved offline first, then transcribed and turned into structured idea cards."
-                            : "Try clearing your search or switching the filter chip above."));
+                    filtered ? "No matching recordings" : "No recordings yet",
+                    filtered
+                            ? "No recordings match your current search or filter selection."
+                            : "Record a thought from your Galaxy Watch 8 Classic or tap Record below. Voice notes are saved offline first, then transcribed and organized into idea cards.",
+                    filtered ? () -> {
+                        recordingFilter = "all";
+                        if (searchInput != null) searchInput.setText("");
+                        refreshChromeAndContent();
+                    } : null));
             return;
         }
 
@@ -655,7 +802,7 @@ public class Capture extends Activity {
 
     private View buildRecordingRowCard(InboxDb.RecordingItem item) {
         LinearLayout card = UiTheme.col(this);
-        card.setBackground(UiTheme.rippleBox(this, UiTheme.BG_CARD, 16f, UiTheme.STROKE_SUBTLE, 1f, 0x2298E6CE));
+        card.setBackground(UiTheme.rippleBox(this, UiTheme.BG_CARD, 18f, UiTheme.STROKE_SUBTLE, 1f, 0x2298E6CE));
         card.setPadding(UiTheme.dp(this, 15), UiTheme.dp(this, 14), UiTheme.dp(this, 15), UiTheme.dp(this, 14));
         card.setClickable(true);
         card.setFocusable(true);
@@ -665,10 +812,13 @@ public class Capture extends Activity {
             refreshChromeAndContent();
         });
 
-        // Row 1: Source badge + Timestamp + Stage pill
         LinearLayout top = UiTheme.row(this, Gravity.CENTER_VERTICAL);
-        String srcLabel = "watch".equals(item.source) ? "⌚ Watch" : "📱 Phone";
-        top.addView(UiTheme.pillBadge(this, srcLabel, UiTheme.MINT_BRIGHT, UiTheme.MINT_DIM_BG, 0));
+        boolean isWatch = "watch".equals(item.source);
+        top.addView(UiTheme.iconPillBadge(
+                this,
+                isWatch ? R.drawable.ic_watch : R.drawable.ic_phone,
+                isWatch ? "Watch" : "Phone",
+                UiTheme.MINT_BRIGHT, UiTheme.MINT_DIM_BG, 0));
         top.addView(UiTheme.spacer(this, 8, 1));
 
         TextView timeTv = new TextView(this);
@@ -676,62 +826,69 @@ public class Capture extends Activity {
         timeTv.setTextSize(12f);
         timeTv.setTextColor(UiTheme.TEXT_SECONDARY);
         timeTv.setSingleLine(true);
+        UiTheme.applyTabularNums(timeTv);
         top.addView(timeTv, new LinearLayout.LayoutParams(0, -2, 1f));
 
         top.addView(buildStageBadge(item));
         card.addView(top);
         card.addView(UiTheme.spacer(this, 1, 9));
 
-        // Row 2: Title
         TextView titleTv = new TextView(this);
         titleTv.setText(item.displayTitle());
         titleTv.setTextSize(16f);
         titleTv.setTypeface(UiTheme.SANS_MEDIUM);
-        titleTv.setTextColor(UiTheme.TEXT_PRIMARY);
+        titleTv.setTextColor("ignored".equals(item.syncStage) ? UiTheme.TEXT_SECONDARY : UiTheme.TEXT_PRIMARY);
         titleTv.setTextDirection(View.TEXT_DIRECTION_FIRST_STRONG);
         titleTv.setMaxLines(2);
         titleTv.setEllipsize(TextUtils.TruncateAt.END);
         card.addView(titleTv);
 
-        // Row 3: Transcript preview or helpful status hint
         card.addView(UiTheme.spacer(this, 1, 5));
         TextView previewTv = new TextView(this);
         previewTv.setTextSize(13.5f);
-        previewTv.setLineSpacing(0f, 1.22f);
+        previewTv.setLineSpacing(0f, 1.38f);
         previewTv.setTextDirection(View.TEXT_DIRECTION_FIRST_STRONG);
         previewTv.setMaxLines(3);
         previewTv.setEllipsize(TextUtils.TruncateAt.END);
-        if (!item.transcriptText.trim().isEmpty()) {
+        if ("ignored".equals(item.syncStage)) {
+            String tr = item.transcriptText.trim();
+            previewTv.setText(tr.isEmpty()
+                    ? "Hermes marked this capture as an accidental trigger with no intended note."
+                    : "Skipped as accidental trigger: “" + tr + "”");
+            previewTv.setTextColor(UiTheme.TEXT_MUTED);
+        } else if (!item.transcriptText.trim().isEmpty()) {
             previewTv.setText(item.transcriptText.trim());
             previewTv.setTextColor(UiTheme.TEXT_SECONDARY);
         } else if ("local_only".equals(item.syncStage)) {
-            previewTv.setText("Saved locally on this phone. Configure or enable server sync in Settings to transcribe.");
+            previewTv.setText("Saved locally on this phone. Enable server sync in Settings to transcribe.");
             previewTv.setTextColor(UiTheme.TEXT_MUTED);
         } else if ("queued".equals(item.syncStage)) {
-            previewTv.setText("Queued for encrypted upload as soon as server connectivity is available.");
+            previewTv.setText("Queued for encrypted upload when server connectivity returns.");
             previewTv.setTextColor(UiTheme.TEXT_MUTED);
         } else if ("failed".equals(item.syncStage)) {
-            previewTv.setText("Transcription failed" + (!item.errorKind.isEmpty() ? " (" + item.errorKind + ")" : "") + ". Tap to retry.");
+            previewTv.setText("Transcription failed" + (!item.errorKind.isEmpty() ? " (" + item.errorKind + ")" : "") + ". Tap to open and retry.");
             previewTv.setTextColor(UiTheme.CORAL_FG);
         } else if ("needs_review".equals(item.syncStage)) {
-            previewTv.setText("Low speech or language confidence — marked for manual review. Tap to listen or retry.");
+            previewTv.setText("Low speech or language confidence. Tap to listen or retry transcription.");
             previewTv.setTextColor(UiTheme.AMBER_FG);
         } else {
-            previewTv.setText("Audio stored on server. Waiting for next Whisper / Hermes worker run.");
+            previewTv.setText("Audio stored on server. Waiting for next Whisper and Hermes worker tick.");
             previewTv.setTextColor(UiTheme.TEXT_MUTED);
         }
         card.addView(previewTv);
 
-        // Row 4: Footer info (Duration · Language · Local/Remote indicator · Open prompt)
         card.addView(UiTheme.spacer(this, 1, 10));
         LinearLayout meta = UiTheme.row(this, Gravity.CENTER_VERTICAL);
+        meta.addView(UiTheme.icon(this, R.drawable.ic_play, 12f, UiTheme.TEXT_MUTED));
+        meta.addView(UiTheme.spacer(this, 5, 1));
+
         StringBuilder info = new StringBuilder();
         if (item.durationMs > 0) {
-            info.append("▶ ").append(UiTheme.formatDuration(item.durationMs));
+            info.append(UiTheme.formatDuration(item.durationMs));
         } else if (item.audioBytes > 0) {
-            info.append("▶ ").append(UiTheme.formatBytes(item.audioBytes));
+            info.append(UiTheme.formatBytes(item.audioBytes));
         } else {
-            info.append("▶ Audio");
+            info.append("Audio");
         }
         if (!item.transcriptLang.isEmpty()) {
             info.append("  ·  ").append(item.transcriptLang.toUpperCase(Locale.ROOT));
@@ -743,10 +900,11 @@ public class Capture extends Activity {
         metaLeft.setTextSize(12f);
         metaLeft.setTypeface(UiTheme.MONO);
         metaLeft.setTextColor(UiTheme.TEXT_MUTED);
+        UiTheme.applyTabularNums(metaLeft);
         meta.addView(metaLeft, new LinearLayout.LayoutParams(0, -2, 1f));
 
         TextView openHint = new TextView(this);
-        openHint.setText("View details →");
+        openHint.setText("Details");
         openHint.setTextSize(12.5f);
         openHint.setTypeface(UiTheme.SANS_MEDIUM);
         openHint.setTextColor(UiTheme.MINT);
@@ -756,7 +914,7 @@ public class Capture extends Activity {
         return card;
     }
 
-    private TextView buildStageBadge(InboxDb.RecordingItem item) {
+    private View buildStageBadge(InboxDb.RecordingItem item) {
         int clarifyCount = 0;
         int openCount = 0;
         for (InboxDb.CardItem ci : item.cards) {
@@ -770,6 +928,8 @@ public class Capture extends Activity {
             case "interpreted":
                 String lbl = openCount > 0 ? openCount + (openCount == 1 ? " card" : " cards") : "Interpreted";
                 return UiTheme.pillBadge(this, lbl, UiTheme.MINT, UiTheme.MINT_DIM_BG, UiTheme.STROKE_STRONG);
+            case "ignored":
+                return UiTheme.pillBadge(this, "Ignored", UiTheme.TEXT_MUTED, UiTheme.BG_ELEVATED, UiTheme.STROKE_SUBTLE);
             case "transcribed":
                 return UiTheme.pillBadge(this, "Transcribed", UiTheme.BLUE_FG, UiTheme.BLUE_BG, 0);
             case "needs_review":
@@ -781,12 +941,12 @@ public class Capture extends Activity {
             case "local_only":
                 return UiTheme.pillBadge(this, "Local only", UiTheme.TEXT_SECONDARY, UiTheme.BG_ELEVATED, UiTheme.STROKE_SUBTLE);
             default:
-                return UiTheme.pillBadge(this, "Server received", UiTheme.TEXT_SECONDARY, UiTheme.BG_ELEVATED, UiTheme.STROKE_SUBTLE);
+                return UiTheme.pillBadge(this, "Received", UiTheme.TEXT_SECONDARY, UiTheme.BG_ELEVATED, UiTheme.STROKE_SUBTLE);
         }
     }
 
     // -------------------------------------------------------------------------
-    // Recording Detail Screen (Playback + Full Transcript + Hermes Idea Cards)
+    // Recording Detail Screen
     // -------------------------------------------------------------------------
 
     private void renderRecordingDetail(String recordingId) {
@@ -797,9 +957,8 @@ public class Capture extends Activity {
             return;
         }
 
-        // Back bar
         LinearLayout backRow = UiTheme.row(this, Gravity.CENTER_VERTICAL);
-        TextView backBtn = UiTheme.actionChip(this, "← Back", false, v -> {
+        LinearLayout backBtn = UiTheme.iconActionChip(this, R.drawable.ic_back, "Recordings", false, v -> {
             releasePlayer();
             detailRecordingId = null;
             refreshChromeAndContent();
@@ -807,17 +966,17 @@ public class Capture extends Activity {
         backRow.addView(backBtn);
         backRow.addView(UiTheme.spacer(this, 10, 1));
 
-        TextView srcBadge = UiTheme.pillBadge(
+        boolean isWatch = "watch".equals(item.source);
+        backRow.addView(UiTheme.iconPillBadge(
                 this,
-                "watch".equals(item.source) ? "⌚ Watch capture" : "📱 Phone capture",
-                UiTheme.MINT_BRIGHT, UiTheme.MINT_DIM_BG, 0);
-        backRow.addView(srcBadge);
+                isWatch ? R.drawable.ic_watch : R.drawable.ic_phone,
+                isWatch ? "Watch" : "Phone",
+                UiTheme.MINT_BRIGHT, UiTheme.MINT_DIM_BG, 0));
         backRow.addView(UiTheme.flexSpacer(this));
         backRow.addView(buildStageBadge(item));
         contentContainer.addView(backRow);
         contentContainer.addView(UiTheme.spacer(this, 1, 14));
 
-        // Title & date
         TextView heading = new TextView(this);
         heading.setText(item.displayTitle());
         heading.setTextSize(20f);
@@ -831,18 +990,24 @@ public class Capture extends Activity {
         subTime.setText(UiTheme.formatTimestamp(this, item.capturedAtMs));
         subTime.setTextSize(13f);
         subTime.setTextColor(UiTheme.TEXT_SECONDARY);
+        UiTheme.applyTabularNums(subTime);
         contentContainer.addView(subTime);
         contentContainer.addView(UiTheme.spacer(this, 1, 14));
 
         // 1. Audio Player Card
         LinearLayout playerCard = UiTheme.col(this);
-        playerCard.setBackground(UiTheme.box(this, UiTheme.BG_CARD, 16f, UiTheme.STROKE_SUBTLE, 1f));
+        playerCard.setBackground(UiTheme.box(this, UiTheme.BG_CARD, 18f, UiTheme.STROKE_SUBTLE, 1f));
         playerCard.setPadding(UiTheme.dp(this, 15), UiTheme.dp(this, 14), UiTheme.dp(this, 15), UiTheme.dp(this, 14));
 
         LinearLayout pControls = UiTheme.row(this, Gravity.CENTER_VERTICAL);
         boolean isThisPlaying = recordingId.equals(playingRecordingId) && player != null && playerPrepared && player.isPlaying();
-        detailPlayBtn = UiTheme.actionChip(this, isThisPlaying ? "❚❚  Pause" : "▶  Play audio", true, v -> togglePlayback(item));
-        pControls.addView(detailPlayBtn);
+        detailPlayChip = UiTheme.iconActionChip(
+                this,
+                isThisPlaying ? R.drawable.ic_pause : R.drawable.ic_play,
+                isThisPlaying ? "Pause" : "Play audio",
+                true,
+                v -> togglePlayback(item));
+        pControls.addView(detailPlayChip);
         pControls.addView(UiTheme.spacer(this, 8, 1));
 
         pControls.addView(UiTheme.actionChip(this, "-10s", false, v -> seekRelative(-10_000)));
@@ -854,6 +1019,7 @@ public class Capture extends Activity {
         detailTimeLabel.setTypeface(UiTheme.MONO);
         detailTimeLabel.setTextSize(12.5f);
         detailTimeLabel.setTextColor(UiTheme.TEXT_SECONDARY);
+        UiTheme.applyTabularNums(detailTimeLabel);
         detailTimeLabel.setText("0:00 / " + UiTheme.formatDuration(item.durationMs));
         pControls.addView(detailTimeLabel);
         playerCard.addView(pControls);
@@ -904,7 +1070,7 @@ public class Capture extends Activity {
 
         // 2. Transcript Section
         LinearLayout trCard = UiTheme.col(this);
-        trCard.setBackground(UiTheme.box(this, UiTheme.BG_CARD, 16f, UiTheme.STROKE_SUBTLE, 1f));
+        trCard.setBackground(UiTheme.box(this, UiTheme.BG_CARD, 18f, UiTheme.STROKE_SUBTLE, 1f));
         trCard.setPadding(UiTheme.dp(this, 15), UiTheme.dp(this, 14), UiTheme.dp(this, 15), UiTheme.dp(this, 14));
 
         LinearLayout trHeader = UiTheme.row(this, Gravity.CENTER_VERTICAL);
@@ -926,18 +1092,18 @@ public class Capture extends Activity {
         trCard.addView(UiTheme.spacer(this, 1, 10));
 
         TextView trBody = new TextView(this);
-        trBody.setTextSize(15f);
-        trBody.setLineSpacing(0f, 1.35f);
+        trBody.setTextSize(15.5f);
+        trBody.setLineSpacing(0f, 1.45f);
         trBody.setTextIsSelectable(true);
         trBody.setTextDirection(View.TEXT_DIRECTION_FIRST_STRONG);
         if (!item.transcriptText.trim().isEmpty()) {
             trBody.setText(item.transcriptText.trim());
             trBody.setTextColor(UiTheme.TEXT_PRIMARY);
         } else if ("failed".equals(item.syncStage) || "needs_review".equals(item.syncStage)) {
-            trBody.setText("No ready transcript (" + item.syncStage.replace('_', ' ') + "). You can re-queue this audio for Whisper transcription.");
+            trBody.setText("No ready transcript (" + item.syncStage.replace('_', ' ') + "). Re-queue this audio to run faster-whisper again.");
             trBody.setTextColor(UiTheme.AMBER_FG);
         } else if ("local_only".equals(item.syncStage) || "queued".equals(item.syncStage)) {
-            trBody.setText("Transcript will appear once this recording is uploaded to your private server and processed by local faster-whisper.");
+            trBody.setText("Transcript appears once this recording uploads to your private server and finishes local faster-whisper transcription.");
             trBody.setTextColor(UiTheme.TEXT_MUTED);
         } else {
             trBody.setText("Server received audio. Waiting for next faster-whisper worker tick.");
@@ -948,7 +1114,7 @@ public class Capture extends Activity {
 
         LinearLayout trActions = UiTheme.row(this, Gravity.CENTER_VERTICAL);
         if (!item.transcriptText.trim().isEmpty()) {
-            trActions.addView(UiTheme.actionChip(this, "Copy", false, v -> copyText("Transcript", item.transcriptText.trim())));
+            trActions.addView(UiTheme.actionChip(this, "Copy text", false, v -> copyText("Transcript", item.transcriptText.trim())));
             trActions.addView(UiTheme.spacer(this, 8, 1));
             trActions.addView(UiTheme.actionChip(this, "Share text", false, v -> sharePlainText(item.displayTitle(), item.transcriptText.trim())));
             trActions.addView(UiTheme.spacer(this, 8, 1));
@@ -958,7 +1124,7 @@ public class Capture extends Activity {
                 ServerApi.retryTranscript(this, item.id);
             })));
         } else if (Vault.hasConfig(this)) {
-            trActions.addView(UiTheme.actionChip(this, "Refresh", false, v -> triggerBackgroundSync(true)));
+            trActions.addView(UiTheme.iconActionChip(this, R.drawable.ic_sync, "Refresh", false, v -> triggerBackgroundSync(true)));
         }
         trCard.addView(trActions);
         contentContainer.addView(trCard);
@@ -967,10 +1133,11 @@ public class Capture extends Activity {
         // 3. Hermes Idea Cards Section
         TextView cardsTitle = new TextView(this);
         cardsTitle.setText("HERMES IDEA CARDS (" + item.cards.size() + ")");
-        cardsTitle.setTextSize(12f);
+        cardsTitle.setTextSize(11.5f);
         cardsTitle.setTypeface(UiTheme.SANS_MEDIUM);
         cardsTitle.setLetterSpacing(0.08f);
         cardsTitle.setTextColor(UiTheme.TEXT_MUTED);
+        UiTheme.applyTabularNums(cardsTitle);
         contentContainer.addView(cardsTitle);
         contentContainer.addView(UiTheme.spacer(this, 1, 8));
 
@@ -979,8 +1146,13 @@ public class Capture extends Activity {
             emptyCards.setBackground(UiTheme.box(this, UiTheme.BG_ELEVATED, 14f, UiTheme.STROKE_SUBTLE, 1f));
             emptyCards.setPadding(UiTheme.dp(this, 14), UiTheme.dp(this, 13), UiTheme.dp(this, 14), UiTheme.dp(this, 13));
             TextView msg = new TextView(this);
-            msg.setText("No idea cards yet. Once faster-whisper produces a ready transcript, Hermes splits distinct thoughts into research plans or clarification cards.");
+            if ("ignored".equals(item.syncStage)) {
+                msg.setText("Hermes classified this capture as an accidental trigger and skipped creating cards.");
+            } else {
+                msg.setText("No idea cards yet. Once faster-whisper produces a ready transcript, Hermes splits distinct thoughts into research plans or clarification cards.");
+            }
             msg.setTextSize(13f);
+            msg.setLineSpacing(0f, 1.35f);
             msg.setTextColor(UiTheme.TEXT_SECONDARY);
             emptyCards.addView(msg);
             contentContainer.addView(emptyCards);
@@ -991,7 +1163,7 @@ public class Capture extends Activity {
             }
         }
 
-        // 4. Storage & Record Diagnostics Card
+        // 4. Storage & Record Diagnostics
         contentContainer.addView(UiTheme.spacer(this, 1, 8));
         LinearLayout metaCard = UiTheme.col(this);
         metaCard.setBackground(UiTheme.box(this, UiTheme.BG_ELEVATED, 14f, UiTheme.STROKE_SUBTLE, 1f));
@@ -1009,19 +1181,19 @@ public class Capture extends Activity {
         if (localFile != null) {
             metaCard.addView(UiTheme.spacer(this, 1, 10));
             if (onServer) {
-                metaCard.addView(UiTheme.actionChip(this, "Remove cached audio from phone", false, v -> {
+                metaCard.addView(UiTheme.actionChip(this, "Remove phone audio copy", false, v -> {
                     releasePlayer();
                     if (localFile.delete()) {
-                        Toast.makeText(this, "Removed phone audio copy (server copy & transcript kept)", Toast.LENGTH_SHORT).show();
+                        Toast.makeText(this, "Removed local audio copy (server copy and transcript kept)", Toast.LENGTH_SHORT).show();
                         refreshCurrentContent();
                     }
                 }));
             } else {
-                metaCard.addView(UiTheme.actionChip(this, "Delete unuploaded local recording", false, v -> {
+                metaCard.addView(UiTheme.actionChip(this, "Delete local recording", false, v -> {
                     new AlertDialog.Builder(this)
                             .setTitle("Delete local recording?")
-                            .setMessage("This recording has not been uploaded to the server yet and cannot be recovered.")
-                            .setPositiveButton("Delete", (d, w) -> {
+                            .setMessage("This recording has not uploaded to the server yet and cannot be recovered.")
+                            .setPositiveButton("Delete recording", (d, w) -> {
                                 releasePlayer();
                                 InboxDb.get(this).deleteLocalRecordCompletely(this, item.id);
                                 detailRecordingId = null;
@@ -1043,9 +1215,17 @@ public class Capture extends Activity {
     private void renderCardsList() {
         List<InboxDb.CardItem> cards = InboxDb.get(this).listCards(this, searchQuery, cardFilter);
         if (cards.isEmpty()) {
+            boolean filtered = !searchQuery.isEmpty() || !"open".equals(cardFilter);
             contentContainer.addView(buildEmptyState(
-                    "No idea cards here",
-                    "Hermes splits each transcribed voice note into distinct thought cards—proposing concrete research plans or asking one focused clarification question."));
+                    filtered ? "No matching idea cards" : "No open idea cards",
+                    filtered
+                            ? "No cards match your current search or filter selection."
+                            : "Hermes splits each transcribed voice note into distinct thought cards, proposing concrete research plans or asking one focused clarification question.",
+                    filtered ? () -> {
+                        cardFilter = "open";
+                        if (searchInput != null) searchInput.setText("");
+                        refreshChromeAndContent();
+                    } : null));
             return;
         }
         for (InboxDb.CardItem ci : cards) {
@@ -1055,41 +1235,40 @@ public class Capture extends Activity {
     }
 
     private View buildHermesCardView(InboxDb.CardItem ci, boolean showSourceJump) {
+        // Concentric geometry: 18dp outer radius - 14dp padding -> 8-10dp inner elements
         LinearLayout box = UiTheme.col(this);
         boolean needsQ = ci.needsAnswer();
         box.setBackground(UiTheme.box(
                 this,
                 UiTheme.BG_CARD,
-                16f,
+                18f,
                 needsQ ? UiTheme.AMBER_STROKE : UiTheme.STROKE_SUBTLE,
                 1f));
-        box.setPadding(UiTheme.dp(this, 15), UiTheme.dp(this, 14), UiTheme.dp(this, 15), UiTheme.dp(this, 14));
+        box.setPadding(UiTheme.dp(this, 14), UiTheme.dp(this, 14), UiTheme.dp(this, 14), UiTheme.dp(this, 14));
 
-        // Badges row
         LinearLayout badges = UiTheme.row(this, Gravity.CENTER_VERTICAL);
         if ("research".equals(ci.mode)) {
-            badges.addView(UiTheme.pillBadge(this, "RESEARCH", UiTheme.MINT, UiTheme.MINT_DIM_BG, UiTheme.STROKE_STRONG));
+            badges.addView(UiTheme.pillBadge(this, "Research", UiTheme.MINT, UiTheme.MINT_DIM_BG, UiTheme.STROKE_STRONG));
         } else {
-            badges.addView(UiTheme.pillBadge(this, "INVESTIGATE", UiTheme.BLUE_FG, UiTheme.BLUE_BG, 0));
+            badges.addView(UiTheme.pillBadge(this, "Investigate", UiTheme.BLUE_FG, UiTheme.BLUE_BG, 0));
         }
         if (needsQ) {
             badges.addView(UiTheme.spacer(this, 6, 1));
-            badges.addView(UiTheme.pillBadge(this, "NEEDS CLARIFICATION", UiTheme.AMBER_FG, UiTheme.AMBER_BG, UiTheme.AMBER_STROKE));
+            badges.addView(UiTheme.pillBadge(this, "Needs answer", UiTheme.AMBER_FG, UiTheme.AMBER_BG, UiTheme.AMBER_STROKE));
         } else if ("revisit".equals(ci.state)) {
             badges.addView(UiTheme.spacer(this, 6, 1));
-            badges.addView(UiTheme.pillBadge(this, "ANSWER QUEUED", UiTheme.AMBER_FG, UiTheme.AMBER_BG, 0));
+            badges.addView(UiTheme.pillBadge(this, "Answer queued", UiTheme.AMBER_FG, UiTheme.AMBER_BG, 0));
         } else if ("archived".equals(ci.state)) {
             badges.addView(UiTheme.spacer(this, 6, 1));
-            badges.addView(UiTheme.pillBadge(this, "ARCHIVED", UiTheme.TEXT_MUTED, UiTheme.BG_ELEVATED, 0));
+            badges.addView(UiTheme.pillBadge(this, "Archived", UiTheme.TEXT_MUTED, UiTheme.BG_ELEVATED, 0));
         }
         if (ci.shared) {
             badges.addView(UiTheme.spacer(this, 6, 1));
-            badges.addView(UiTheme.pillBadge(this, "SHARED", UiTheme.MINT_BRIGHT, UiTheme.MINT_DIM_BG, 0));
+            badges.addView(UiTheme.pillBadge(this, "Shared", UiTheme.MINT_BRIGHT, UiTheme.MINT_DIM_BG, 0));
         }
         box.addView(badges);
         box.addView(UiTheme.spacer(this, 1, 9));
 
-        // Card Title
         TextView title = new TextView(this);
         title.setText(ci.title);
         title.setTextSize(17f);
@@ -1098,35 +1277,31 @@ public class Capture extends Activity {
         title.setTextDirection(View.TEXT_DIRECTION_FIRST_STRONG);
         box.addView(title);
 
-        // Grounding Quote from Transcript
+        // Uniform 1dp inset quote surface (no side-stripe border per impeccable rules)
         if (!ci.quote.isEmpty()) {
             box.addView(UiTheme.spacer(this, 1, 8));
-            LinearLayout quoteBox = UiTheme.row(this, Gravity.TOP);
-            quoteBox.setBackground(UiTheme.box(this, UiTheme.BG_INPUT, 10f, 0, 0));
-            quoteBox.setPadding(UiTheme.dp(this, 10), UiTheme.dp(this, 8), UiTheme.dp(this, 10), UiTheme.dp(this, 8));
-            View bar = new View(this);
-            bar.setBackground(UiTheme.box(this, UiTheme.STROKE_STRONG, 2f, 0, 0));
-            quoteBox.addView(bar, new LinearLayout.LayoutParams(UiTheme.dp(this, 3), -1));
-            quoteBox.addView(UiTheme.spacer(this, 9, 1));
+            LinearLayout quoteBox = UiTheme.col(this);
+            quoteBox.setBackground(UiTheme.box(this, UiTheme.BG_INPUT, 9f, UiTheme.STROKE_SUBTLE, 1f));
+            quoteBox.setPadding(UiTheme.dp(this, 11), UiTheme.dp(this, 8), UiTheme.dp(this, 11), UiTheme.dp(this, 8));
 
             TextView qText = new TextView(this);
             qText.setText("“" + ci.quote + "”");
             qText.setTextSize(13f);
+            qText.setLineSpacing(0f, 1.35f);
             qText.setTextColor(UiTheme.TEXT_SECONDARY);
             qText.setTextDirection(View.TEXT_DIRECTION_FIRST_STRONG);
-            quoteBox.addView(qText, new LinearLayout.LayoutParams(0, -2, 1f));
+            quoteBox.addView(qText);
             box.addView(quoteBox);
         }
 
-        // Clarification question callout
         if (!ci.question.trim().isEmpty()) {
             box.addView(UiTheme.spacer(this, 1, 10));
             LinearLayout qCallout = UiTheme.col(this);
-            qCallout.setBackground(UiTheme.box(this, UiTheme.AMBER_BG, 12f, UiTheme.AMBER_STROKE, 1f));
+            qCallout.setBackground(UiTheme.box(this, UiTheme.AMBER_BG, 10f, UiTheme.AMBER_STROKE, 1f));
             qCallout.setPadding(UiTheme.dp(this, 12), UiTheme.dp(this, 10), UiTheme.dp(this, 12), UiTheme.dp(this, 10));
 
             TextView qHead = new TextView(this);
-            qHead.setText("Clarification needed");
+            qHead.setText("Clarification question");
             qHead.setTextSize(11.5f);
             qHead.setTypeface(UiTheme.SANS_MEDIUM);
             qHead.setTextColor(UiTheme.AMBER_FG);
@@ -1136,13 +1311,13 @@ public class Capture extends Activity {
             TextView qBody = new TextView(this);
             qBody.setText(ci.question.trim());
             qBody.setTextSize(14f);
+            qBody.setLineSpacing(0f, 1.35f);
             qBody.setTextColor(UiTheme.TEXT_PRIMARY);
             qBody.setTextDirection(View.TEXT_DIRECTION_FIRST_STRONG);
             qCallout.addView(qBody);
             box.addView(qCallout);
         }
 
-        // Finding
         if (!ci.finding.trim().isEmpty()) {
             box.addView(UiTheme.spacer(this, 1, 10));
             TextView fLabel = new TextView(this);
@@ -1156,14 +1331,13 @@ public class Capture extends Activity {
             TextView fBody = new TextView(this);
             fBody.setText(ci.finding.trim());
             fBody.setTextSize(14f);
-            fBody.setLineSpacing(0f, 1.28f);
+            fBody.setLineSpacing(0f, 1.4f);
             fBody.setTextColor(UiTheme.TEXT_PRIMARY);
             fBody.setTextIsSelectable(true);
             fBody.setTextDirection(View.TEXT_DIRECTION_FIRST_STRONG);
             box.addView(fBody);
         }
 
-        // Proposed Research Plan
         if (!ci.plan.trim().isEmpty()) {
             box.addView(UiTheme.spacer(this, 1, 10));
             TextView pLabel = new TextView(this);
@@ -1177,14 +1351,13 @@ public class Capture extends Activity {
             TextView pBody = new TextView(this);
             pBody.setText(ci.plan.trim());
             pBody.setTextSize(14f);
-            pBody.setLineSpacing(0f, 1.28f);
+            pBody.setLineSpacing(0f, 1.4f);
             pBody.setTextColor(UiTheme.TEXT_PRIMARY);
             pBody.setTextIsSelectable(true);
             pBody.setTextDirection(View.TEXT_DIRECTION_FIRST_STRONG);
             box.addView(pBody);
         }
 
-        // Action row
         box.addView(UiTheme.spacer(this, 1, 12));
         HorizontalScrollView actScroll = new HorizontalScrollView(this);
         actScroll.setHorizontalScrollBarEnabled(false);
@@ -1196,7 +1369,7 @@ public class Capture extends Activity {
         }
 
         if ("open".equals(ci.state) && Vault.hasConfig(this)) {
-            String shareLbl = ci.shared ? "Unshare briefing" : "Share to briefing";
+            String shareLbl = ci.shared ? "Remove from briefing" : "Share to briefing";
             actions.addView(UiTheme.actionChip(this, shareLbl, false, v -> {
                 String act = ci.shared ? "unshare" : "share";
                 runAsyncAction(ci.shared ? "Removed from briefing" : "Shared to Paperband briefing", () -> {
@@ -1208,7 +1381,7 @@ public class Capture extends Activity {
 
         if (Vault.hasConfig(this)) {
             boolean isArch = "archived".equals(ci.state);
-            actions.addView(UiTheme.actionChip(this, isArch ? "Restore" : "Archive", false, v -> {
+            actions.addView(UiTheme.actionChip(this, isArch ? "Restore card" : "Archive card", false, v -> {
                 String act = isArch ? "reopen" : "archive";
                 runAsyncAction(isArch ? "Card restored" : "Card archived", () -> {
                     ServerApi.cardAction(this, ci.id, ci.captureId, act, null);
@@ -1218,7 +1391,7 @@ public class Capture extends Activity {
         }
 
         if (showSourceJump) {
-            actions.addView(UiTheme.actionChip(this, "Source recording →", false, v -> {
+            actions.addView(UiTheme.actionChip(this, "Open recording", false, v -> {
                 detailRecordingId = ci.captureId;
                 contentScroll.scrollTo(0, 0);
                 refreshChromeAndContent();
@@ -1226,7 +1399,7 @@ public class Capture extends Activity {
             actions.addView(UiTheme.spacer(this, 8, 1));
         }
 
-        actions.addView(UiTheme.actionChip(this, "Copy", false, v -> {
+        actions.addView(UiTheme.actionChip(this, "Copy card", false, v -> {
             StringBuilder sb = new StringBuilder(ci.title);
             if (!ci.quote.isEmpty()) sb.append("\nQuote: \"").append(ci.quote).append("\"");
             if (!ci.question.isEmpty()) sb.append("\nQuestion: ").append(ci.question);
@@ -1246,7 +1419,8 @@ public class Capture extends Activity {
         wrap.setPadding(p, UiTheme.dp(this, 10), p, 0);
 
         EditText input = new EditText(this);
-        input.setHint("Write your clarification…");
+        input.setHint("Type your clarification…");
+        input.setTextSize(16f);
         input.setMinLines(2);
         input.setMaxLines(6);
         input.setTextDirection(View.TEXT_DIRECTION_FIRST_STRONG);
@@ -1259,10 +1433,10 @@ public class Capture extends Activity {
                 .setPositiveButton("Send answer", (d, w) -> {
                     String ans = input.getText().toString().trim();
                     if (ans.isEmpty()) {
-                        Toast.makeText(this, "Answer cannot be empty", Toast.LENGTH_SHORT).show();
+                        Toast.makeText(this, "Enter an answer before sending", Toast.LENGTH_SHORT).show();
                         return;
                     }
-                    runAsyncAction("Clarification saved for next Hermes run", () -> {
+                    runAsyncAction("Clarification queued for next Hermes run", () -> {
                         ServerApi.cardAction(this, ci.id, ci.captureId, "answer", ans);
                     });
                 })
@@ -1271,7 +1445,7 @@ public class Capture extends Activity {
     }
 
     // -------------------------------------------------------------------------
-    // Settings Tab
+    // Settings Tab (Persistent field labels + pre-record delay + sentence case)
     // -------------------------------------------------------------------------
 
     private void renderSettings() {
@@ -1281,17 +1455,21 @@ public class Capture extends Activity {
 
         // 1. Server & Sync Section
         LinearLayout serverCard = buildSettingsSection(
-                "SERVER & SYNC",
+                "SERVER AND SYNC",
                 configured ? "Encrypted credentials stored in Android Keystore" : "Local-only mode (no server configured)");
 
-        EditText urlInput = buildStyledInput("HTTPS base URL (e.g. https://ideas.example.com)",
+        serverCard.addView(buildOptionLabel("Server HTTPS base URL"));
+        EditText urlInput = buildStyledInput("https://ideas.example.com",
                 InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         if (!currentUrl.isEmpty()) urlInput.setText(currentUrl);
         serverCard.addView(urlInput);
         serverCard.addView(UiTheme.spacer(this, 1, 10));
 
+        serverCard.addView(buildOptionLabel(configured
+                ? "Bearer token (leave empty to keep saved Keystore token)"
+                : "Bearer token (minimum 32 characters)"));
         EditText tokenInput = buildStyledInput(
-                configured ? "Bearer token (leave blank to keep current)" : "Upload / sync token (32+ chars)",
+                configured ? "Saved in Android Keystore" : "Paste IDEA_UPLOAD_TOKEN",
                 InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         tokenInput.setSaveEnabled(false);
         tokenInput.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
@@ -1301,11 +1479,12 @@ public class Capture extends Activity {
         TextView diagResult = new TextView(this);
         diagResult.setTextSize(12.5f);
         diagResult.setVisibility(View.GONE);
+        UiTheme.applyTabularNums(diagResult);
         serverCard.addView(diagResult);
         serverCard.addView(UiTheme.spacer(this, 1, 10));
 
         LinearLayout srvBtns = UiTheme.row(this, Gravity.CENTER_VERTICAL);
-        srvBtns.addView(UiTheme.actionChip(this, "Save & sync", true, v -> {
+        srvBtns.addView(UiTheme.actionChip(this, "Save and sync", true, v -> {
             String u = urlInput.getText().toString().trim();
             String t = tokenInput.getText().toString().trim();
             try {
@@ -1321,7 +1500,9 @@ public class Capture extends Activity {
                 refreshChromeAndContent();
                 triggerBackgroundSync(true);
             } catch (Exception ex) {
-                Toast.makeText(this, "Check HTTPS URL and 32+ char token", Toast.LENGTH_LONG).show();
+                diagResult.setVisibility(View.VISIBLE);
+                diagResult.setTextColor(UiTheme.CORAL_FG);
+                diagResult.setText("Enter an https:// URL without query parameters and a token of at least 32 characters.");
             }
         }));
         srvBtns.addView(UiTheme.spacer(this, 8, 1));
@@ -1344,7 +1525,7 @@ public class Capture extends Activity {
         serverCard.addView(UiTheme.spacer(this, 1, 12));
         serverCard.addView(buildSwitchRow(
                 "Automatic background sync",
-                "Upload queued notes and fetch Whisper transcripts automatically",
+                "Upload queued notes and pull Whisper transcripts automatically",
                 Vault.syncEnabled(this),
                 checked -> {
                     Vault.setSyncEnabled(this, checked);
@@ -1357,11 +1538,11 @@ public class Capture extends Activity {
 
         if (configured) {
             serverCard.addView(UiTheme.spacer(this, 1, 10));
-            serverCard.addView(UiTheme.actionChip(this, "Disconnect & clear Keystore token", false, v -> {
+            serverCard.addView(UiTheme.actionChip(this, "Clear saved server token", false, v -> {
                 new AlertDialog.Builder(this)
-                        .setTitle("Clear server credentials?")
-                        .setMessage("Future recordings will stay local on your phone until a server is configured again. Local recordings and synced transcripts remain on this phone.")
-                        .setPositiveButton("Disconnect", (d, w) -> {
+                        .setTitle("Clear saved server token?")
+                        .setMessage("Future recordings will stay local on this phone until a server is configured again. Cached recordings and synced transcripts remain on this phone.")
+                        .setPositiveButton("Clear token", (d, w) -> {
                             Vault.clearCredentials(this);
                             refreshChromeAndContent();
                         })
@@ -1372,21 +1553,41 @@ public class Capture extends Activity {
         contentContainer.addView(serverCard);
         contentContainer.addView(UiTheme.spacer(this, 1, 14));
 
-        // 2. Recording & Controls Section
+        // 2. Recording & Safety Timer Section
         LinearLayout recCard = buildSettingsSection(
-                "RECORDING & CONTROLS",
-                "Customize capture behavior, audio bitrate, and haptics");
+                "RECORDING AND TIMER",
+                "Guard against accidental triggers and tune audio capture");
+
+        recCard.addView(buildOptionLabel("Pre-record cancel timer"));
+        int curDelay = Vault.recordDelaySec(this);
+        LinearLayout delayRow = UiTheme.row(this, Gravity.CENTER_VERTICAL);
+        delayRow.addView(buildSegmentChoice("Instant (0s)", curDelay == 0, () -> {
+            Vault.setRecordDelaySec(this, 0);
+            refreshCurrentContent();
+        }), new LinearLayout.LayoutParams(0, -2, 1f));
+        delayRow.addView(UiTheme.spacer(this, 6, 1));
+        delayRow.addView(buildSegmentChoice("3s timer", curDelay == 3, () -> {
+            Vault.setRecordDelaySec(this, 3);
+            refreshCurrentContent();
+        }), new LinearLayout.LayoutParams(0, -2, 1f));
+        delayRow.addView(UiTheme.spacer(this, 6, 1));
+        delayRow.addView(buildSegmentChoice("5s timer", curDelay == 5, () -> {
+            Vault.setRecordDelaySec(this, 5);
+            refreshCurrentContent();
+        }), new LinearLayout.LayoutParams(0, -2, 1f));
+        recCard.addView(delayRow);
+        recCard.addView(UiTheme.spacer(this, 1, 12));
 
         recCard.addView(buildSwitchRow(
-                "Auto-record on phone app launch",
-                "Off by default so you can browse transcripts calmly. The phone Home Screen Widget always records in one tap.",
+                "Start recording on app launch",
+                "Off by default so opening the app shows your inbox. Uses the cancel timer above.",
                 Vault.autoRecordOnLaunch(this, false),
                 checked -> Vault.setAutoRecordOnLaunch(this, checked)));
         recCard.addView(UiTheme.spacer(this, 1, 10));
 
         recCard.addView(buildSwitchRow(
                 "Haptic vibration cues",
-                "Vibrate briefly when mic starts (45 ms) and when saved locally (100 ms)",
+                "Vibrate when recording begins (45 ms) and when saved locally (100 ms)",
                 Vault.hapticsEnabled(this),
                 checked -> Vault.setHapticsEnabled(this, checked)));
         recCard.addView(UiTheme.spacer(this, 1, 12));
@@ -1427,7 +1628,7 @@ public class Capture extends Activity {
         String storageSummary = stats.pendingUploads + " pending upload · "
                 + stats.archivedAudioCount + " cached audio files ("
                 + UiTheme.formatBytes(stats.archivedAudioBytes) + ")";
-        LinearLayout storeCard = buildSettingsSection("STORAGE & RETENTION", storageSummary);
+        LinearLayout storeCard = buildSettingsSection("STORAGE AND RETENTION", storageSummary);
 
         storeCard.addView(buildOptionLabel("Local audio copy after server upload"));
         int ret = Vault.retentionDays(this);
@@ -1453,12 +1654,12 @@ public class Capture extends Activity {
             storeCard.addView(UiTheme.spacer(this, 1, 12));
             storeCard.addView(UiTheme.actionChip(
                     this,
-                    "Clear " + stats.archivedAudioCount + " uploaded audio cache files",
+                    "Clear " + stats.archivedAudioCount + " cached audio files",
                     false,
                     v -> new AlertDialog.Builder(this)
                             .setTitle("Clear local audio cache?")
-                            .setMessage("Only already-uploaded M4A files in local cache will be removed. Pending uploads, transcripts, and server backups are preserved.")
-                            .setPositiveButton("Clear cache", (d, w) -> {
+                            .setMessage("Only uploaded M4A files in phone cache will be removed. Pending uploads, transcripts, and server backups are preserved.")
+                            .setPositiveButton("Clear audio cache", (d, w) -> {
                                 releasePlayer();
                                 int n = LocalArchive.clearAllArchived(this);
                                 Toast.makeText(this, "Cleared " + n + " cached audio files", Toast.LENGTH_SHORT).show();
@@ -1470,19 +1671,18 @@ public class Capture extends Activity {
         contentContainer.addView(storeCard);
         contentContainer.addView(UiTheme.spacer(this, 1, 14));
 
-        // 4. Galaxy Watch 8 Classic Companion Card
+        // 4. Widgets & Galaxy Watch 8 Classic Card
         long lastWatch = Vault.prefs(this).getLong("last_watch_relay_ms", 0L);
         String watchSub = lastWatch > 0
                 ? "Last watch note relayed " + UiTheme.formatRelativeAgo(lastWatch)
                 : "No watch notes relayed to this phone yet";
-        LinearLayout watchCard = buildSettingsSection("GALAXY WATCH 8 CLASSIC", watchSub);
+        LinearLayout watchCard = buildSettingsSection("WIDGETS AND GALAXY WATCH 8 CLASSIC", watchSub);
 
         TextView tip = new TextView(this);
-        tip.setText("• Watch Tile (Widget): Swipe left from your watch face → Add tile → Idea Inbox for a large one-tap Record widget.\n"
-                + "• Watch Face Complication: Long-press your watch face → Customize → assign a complication slot to Idea Inbox.\n"
-                + "• Watch Sync: Open Idea Inbox on the watch once → Setup → Enable phone relay.");
+        tip.setText("Phone widgets: Choose Quick Mic (2x1), Status & Capture (4x1), or Recent Thoughts (4x2) from your home screen widget picker.\n\n"
+                + "Watch Tile widget: Swipe left from your watch face, add the Idea Inbox Tile, or place the Idea Inbox complication on your watch face.");
         tip.setTextSize(13f);
-        tip.setLineSpacing(0f, 1.3f);
+        tip.setLineSpacing(0f, 1.38f);
         tip.setTextColor(UiTheme.TEXT_SECONDARY);
         watchCard.addView(tip);
         contentContainer.addView(watchCard);
@@ -1490,7 +1690,7 @@ public class Capture extends Activity {
 
     private LinearLayout buildSettingsSection(String heading, String subtitle) {
         LinearLayout card = UiTheme.col(this);
-        card.setBackground(UiTheme.box(this, UiTheme.BG_CARD, 16f, UiTheme.STROKE_SUBTLE, 1f));
+        card.setBackground(UiTheme.box(this, UiTheme.BG_CARD, 18f, UiTheme.STROKE_SUBTLE, 1f));
         card.setPadding(UiTheme.dp(this, 16), UiTheme.dp(this, 15), UiTheme.dp(this, 16), UiTheme.dp(this, 15));
 
         TextView h = new TextView(this);
@@ -1507,21 +1707,22 @@ public class Capture extends Activity {
             sub.setText(subtitle);
             sub.setTextSize(12.5f);
             sub.setTextColor(UiTheme.TEXT_SECONDARY);
+            UiTheme.applyTabularNums(sub);
             card.addView(sub);
         }
         card.addView(UiTheme.spacer(this, 1, 12));
         return card;
     }
 
-    private EditText buildStyledInput(String hint, int inputType) {
+    private EditText buildStyledInput(String examplePlaceholder, int inputType) {
         EditText et = new EditText(this);
-        et.setHint(hint);
+        et.setHint(examplePlaceholder);
         et.setHintTextColor(UiTheme.TEXT_MUTED);
         et.setTextColor(UiTheme.TEXT_PRIMARY);
-        et.setTextSize(14f);
+        et.setTextSize(16f); // >= 16sp input floor per better-typography
         et.setInputType(inputType);
         et.setSingleLine(true);
-        et.setBackground(UiTheme.box(this, UiTheme.BG_INPUT, 11f, UiTheme.STROKE_SUBTLE, 1f));
+        et.setBackground(UiTheme.box(this, UiTheme.BG_INPUT, 10f, UiTheme.STROKE_SUBTLE, 1f));
         et.setPadding(UiTheme.dp(this, 12), UiTheme.dp(this, 11), UiTheme.dp(this, 12), UiTheme.dp(this, 11));
         return et;
     }
@@ -1543,7 +1744,8 @@ public class Capture extends Activity {
 
         TextView sub = new TextView(this);
         sub.setText(subtitle);
-        sub.setTextSize(12f);
+        sub.setTextSize(12.5f);
+        sub.setLineSpacing(0f, 1.3f);
         sub.setTextColor(UiTheme.TEXT_SECONDARY);
         textCol.addView(sub);
 
@@ -1581,18 +1783,19 @@ public class Capture extends Activity {
                 selected ? 0 : UiTheme.STROKE_SUBTLE,
                 selected ? 0f : 1f,
                 0x3398E6CE));
-        tv.setPadding(UiTheme.dp(this, 8), UiTheme.dp(this, 9), UiTheme.dp(this, 8), UiTheme.dp(this, 9));
+        tv.setPadding(UiTheme.dp(this, 8), UiTheme.dp(this, 10), UiTheme.dp(this, 8), UiTheme.dp(this, 10));
+        UiTheme.attachPressScale(tv);
         tv.setOnClickListener(v -> {
             if (!selected) onSelect.run();
         });
         return tv;
     }
 
-    private View buildEmptyState(String title, String body) {
+    private View buildEmptyState(String title, String body, Runnable resetAction) {
         LinearLayout card = UiTheme.col(this);
         card.setGravity(Gravity.CENTER_HORIZONTAL);
         card.setBackground(UiTheme.box(this, UiTheme.BG_CARD, 18f, UiTheme.STROKE_SUBTLE, 1f));
-        card.setPadding(UiTheme.dp(this, 24), UiTheme.dp(this, 30), UiTheme.dp(this, 24), UiTheme.dp(this, 30));
+        card.setPadding(UiTheme.dp(this, 24), UiTheme.dp(this, 28), UiTheme.dp(this, 24), UiTheme.dp(this, 28));
 
         TextView h = new TextView(this);
         h.setText(title);
@@ -1606,20 +1809,100 @@ public class Capture extends Activity {
         TextView b = new TextView(this);
         b.setText(body);
         b.setTextSize(13.5f);
-        b.setLineSpacing(0f, 1.3f);
+        b.setLineSpacing(0f, 1.38f);
         b.setTextColor(UiTheme.TEXT_SECONDARY);
         b.setGravity(Gravity.CENTER);
         card.addView(b);
+
+        if (resetAction != null) {
+            card.addView(UiTheme.spacer(this, 1, 14));
+            card.addView(UiTheme.actionChip(this, "Reset filters", false, v -> resetAction.run()));
+        }
         return card;
     }
 
     // -------------------------------------------------------------------------
-    // Playback, Recording, Sync & Utility Actions
+    // Pre-Recording Timer, Playback, Sync & Utility Actions
     // -------------------------------------------------------------------------
 
+    private void requestRecordingWithTimer() {
+        if (Recorder.active) return;
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, 1);
+            return;
+        }
+        int delaySec = Vault.recordDelaySec(this);
+        if (delaySec <= 0) {
+            startMicrophoneImmediate();
+            return;
+        }
+        countdownTotalMs = delaySec * 1000L;
+        countdownDeadlineMs = SystemClock.elapsedRealtime() + countdownTotalMs;
+        countdownActive = true;
+        syncBackCallback(true);
+        rebuildBottomDock();
+        ui.removeCallbacks(liveTicker);
+        ui.post(liveTicker);
+    }
+
+    private void cancelCountdown(boolean showToast) {
+        if (!countdownActive) return;
+        countdownActive = false;
+        syncBackCallback(hasInternalBackState());
+        rebuildBottomDock();
+        if (showToast) {
+            Toast.makeText(this, "Recording cancelled", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void startMicrophoneImmediate() {
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, 1);
+            return;
+        }
+        Recorder.status = "Starting…";
+        startForegroundService(new Intent(this, Recorder.class).setAction("record"));
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(code, permissions, results);
+        if (code == 1 && results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) {
+            requestRecordingWithTimer();
+        } else {
+            Toast.makeText(this, "Allow microphone permission to record voice notes", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void stopRecording(String action) {
+        startService(new Intent(this, Recorder.class).setAction(action));
+    }
+
+    private void setPlayChipState(boolean playing, boolean loading) {
+        if (detailPlayChip == null) return;
+        detailPlayChip.removeAllViews();
+        if (loading) {
+            TextView tv = new TextView(this);
+            tv.setText("Loading…");
+            tv.setTextSize(13f);
+            tv.setTypeface(UiTheme.SANS_MEDIUM);
+            tv.setTextColor(UiTheme.ON_MINT);
+            detailPlayChip.addView(tv);
+            return;
+        }
+        detailPlayChip.addView(UiTheme.icon(this, playing ? R.drawable.ic_pause : R.drawable.ic_play, 14.5f, UiTheme.ON_MINT));
+        detailPlayChip.addView(UiTheme.spacer(this, 6, 1));
+        TextView tv = new TextView(this);
+        tv.setText(playing ? "Pause" : "Play audio");
+        tv.setTextSize(13f);
+        tv.setTypeface(UiTheme.SANS_MEDIUM);
+        tv.setTextColor(UiTheme.ON_MINT);
+        detailPlayChip.addView(tv);
+    }
+
     private void togglePlayback(InboxDb.RecordingItem item) {
-        if (Recorder.active) {
-            Toast.makeText(this, "Finish current recording before playing audio", Toast.LENGTH_SHORT).show();
+        if (Recorder.active || countdownActive) {
+            Toast.makeText(this, "Finish or cancel recording before playing audio", Toast.LENGTH_SHORT).show();
             return;
         }
         if (item.id.equals(playingRecordingId) && player != null && playerPrepared) {
@@ -1633,14 +1916,14 @@ public class Capture extends Activity {
         }
 
         releasePlayer();
-        if (detailPlayBtn != null) detailPlayBtn.setText("Loading…");
+        setPlayChipState(false, true);
         bg.execute(() -> {
             try {
                 File audioFile = ServerApi.ensureAudioFile(this, item);
                 ui.post(() -> startPlayerWithFile(item.id, audioFile));
             } catch (Exception ex) {
                 ui.post(() -> {
-                    if (detailPlayBtn != null) detailPlayBtn.setText("▶  Play audio");
+                    setPlayChipState(false, false);
                     Toast.makeText(this, ex.getMessage(), Toast.LENGTH_LONG).show();
                 });
             }
@@ -1668,7 +1951,7 @@ public class Capture extends Activity {
             player.prepareAsync();
         } catch (Exception ex) {
             releasePlayer();
-            Toast.makeText(this, "Unable to play audio", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "Unable to play audio file", Toast.LENGTH_SHORT).show();
         }
     }
 
@@ -1682,12 +1965,12 @@ public class Capture extends Activity {
     }
 
     private void updatePlaybackUi() {
-        if (detailRecordingId == null || detailPlayBtn == null || detailSeekBar == null || detailTimeLabel == null) {
+        if (detailRecordingId == null || detailPlayChip == null || detailSeekBar == null || detailTimeLabel == null) {
             return;
         }
         if (detailRecordingId.equals(playingRecordingId) && player != null && playerPrepared) {
             boolean playing = player.isPlaying();
-            detailPlayBtn.setText(playing ? "❚❚  Pause" : "▶  Play audio");
+            setPlayChipState(playing, false);
             int dur = Math.max(1, player.getDuration());
             int pos = player.getCurrentPosition();
             if (!userSeeking) {
@@ -1711,29 +1994,6 @@ public class Capture extends Activity {
             }
             player = null;
         }
-    }
-
-    private void startRecording() {
-        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, 1);
-            return;
-        }
-        Recorder.status = "Starting…";
-        startForegroundService(new Intent(this, Recorder.class).setAction("record"));
-    }
-
-    @Override
-    public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
-        super.onRequestPermissionsResult(code, permissions, results);
-        if (code == 1 && results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) {
-            startRecording();
-        } else {
-            Toast.makeText(this, "Microphone permission is required to record ideas", Toast.LENGTH_LONG).show();
-        }
-    }
-
-    private void stopRecording(String action) {
-        startService(new Intent(this, Recorder.class).setAction(action));
     }
 
     private void triggerBackgroundSync(boolean explicitUserTap) {

@@ -42,12 +42,15 @@ This example illustrates the distinction between asking for research and thinkin
 2. **Optional Watch Face Complication or Button Shortcut:**
    - Long-press your watch face → **Customize** → assign a complication slot to **Idea Inbox Record** for one-tap capture straight from the watch face.
    - Or assign **Idea Inbox** to **Home button → Double press** (or set Idea Inbox as the watch digital assistant for **Home button → Press and hold**).
-3. Wait for the short vibration (`45 ms`) and **● RECORDING** timer before speaking. Tap **Stop & save**—the second vibration (`100 ms`) confirms a durable local save.
+3. A visible **3-second cancel timer** (`0s`, `3s`, or `5s` in **Settings**) gives you a window to cancel accidental triggers or open **Settings** before the microphone opens. Wait for the short vibration (`45 ms`) and **RECORDING** timer before speaking. Tap **Stop and save**; the second vibration (`100 ms`) confirms a durable local save.
 
 ### On your phone
-1. Opening **Idea Inbox** opens your **Recordings** inbox without turning on the microphone (auto-record on launch can be enabled in **Settings** if preferred).
-2. Add the **Idea Inbox Home Screen Widget** for a one-tap **● Record** button alongside a live count of recordings and open cards.
-3. Tap any recording to play back the audio (from local phone cache or streamed over HTTPS from your server), copy/share the full transcript, retry failed transcriptions, or answer clarification questions on Hermes **Idea Cards**.
+1. Opening **Idea Inbox** opens your **Recordings** inbox without turning on the microphone (auto-record on launch can be enabled in **Settings** if preferred, protected by the same cancel timer).
+2. Choose from **three Home Screen Widgets** in your Android widget picker:
+   - **Quick Mic (`2×1` / `1×1`)** — compact circular mic pod for instant capture.
+   - **Status & Capture (`4×1`)** — note count, card triage status, and capture trigger.
+   - **Recent Thoughts (`4×2`)** — top 3 recent voice notes with direct links to each transcript.
+3. Tap any recording to play back the audio (from local phone cache or downloaded over HTTPS from your server), copy/share the full transcript, retry failed transcriptions, or answer clarification questions on Hermes **Idea Cards**. Accidental recordings with no intended thought are automatically skipped by Hermes (`Ignored`).
 
 | Status badge | Meaning |
 | :--- | :--- |
@@ -147,5 +150,3 @@ For a physical test, disconnect the watch, record a short non-sensitive note fro
 ---
 
 [Shared Android code](app/src/main/) · [Phone](app/src/phone/) · [Wear OS](app/src/wear/) · [Server](server/) · [Operator guide](server/README.md)
-
-The watch also includes a separate **Reels** shortcut. It opens [Instagram Reels](https://www.instagram.com/reels/) in a browser and does not handle credentials or send messages. DM sharing depends on Instagram’s watch-browser interface.

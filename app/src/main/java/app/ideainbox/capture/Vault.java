@@ -156,6 +156,18 @@ final class Vault {
         prefs(c).edit().putInt("max_duration_sec", sec == 120 ? 120 : 300).apply();
     }
 
+    /** Pre-record cancelable countdown in seconds: 0 (instant), 3 (default), or 5. */
+    static int recordDelaySec(Context c) {
+        int sec = prefs(c).getInt("record_delay_sec", 3);
+        if (sec == 0 || sec == 5) return sec;
+        return 3;
+    }
+
+    static void setRecordDelaySec(Context c, int sec) {
+        int clean = (sec == 0 || sec == 5) ? sec : 3;
+        prefs(c).edit().putInt("record_delay_sec", clean).apply();
+    }
+
     /** -1 = keep forever, 30 = keep 30 days, 0 = delete local audio on server receipt. */
     static int retentionDays(Context c) {
         int days = prefs(c).getInt("retention_days", -1);

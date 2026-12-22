@@ -221,8 +221,10 @@ def _serialize_captures(conn: sqlite3.Connection, capture_id: str | None = None,
     for (cid, source, captured_at, received_at, audio_bytes,
          t_text, t_status, t_lang, t_err, t_at, batched) in rows:
         cards = cards_by_capture.get(cid, [])
-        if batched or cards:
+        if cards:
             stage = "interpreted"
+        elif batched:
+            stage = "ignored"
         elif t_status == "ready":
             stage = "transcribed"
         elif t_status == "needs_review":

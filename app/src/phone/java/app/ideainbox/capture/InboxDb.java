@@ -95,6 +95,9 @@ final class InboxDb extends SQLiteOpenHelper {
         }
 
         String displayTitle() {
+            if ("ignored".equals(syncStage)) {
+                return "Accidental capture";
+            }
             if (!cards.isEmpty()) {
                 String first = cards.get(0).title.trim();
                 if (!first.isEmpty()) {

@@ -1,14 +1,20 @@
 package app.ideainbox.capture;
 
+import android.animation.ValueAnimator;
+import android.annotation.SuppressLint;
 import android.content.Context;
 import android.content.res.ColorStateList;
+import android.graphics.PorterDuff;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.text.format.DateFormat;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
+import android.view.animation.DecelerateInterpolator;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import java.util.Calendar;
@@ -17,10 +23,10 @@ import java.util.Locale;
 
 final class UiTheme {
     static final int BG_CANVAS = 0xFF031914;
-    static final int BG_ELEVATED = 0xFF072820;
+    static final int BG_ELEVATED = 0xFF07261F;
     static final int BG_CARD = 0xFF092E25;
-    static final int BG_CARD_ALT = 0xFF0D3B30;
-    static final int BG_INPUT = 0xFF05211A;
+    static final int BG_CARD_ALT = 0xFF0E3B30;
+    static final int BG_INPUT = 0xFF052019;
     static final int STROKE_SUBTLE = 0xFF164B3D;
     static final int STROKE_STRONG = 0xFF28735E;
 
@@ -34,11 +40,11 @@ final class UiTheme {
     static final int TEXT_MUTED = 0xFF638A7F;
 
     static final int AMBER_FG = 0xFFF5CC7E;
-    static final int AMBER_BG = 0xFF33260F;
+    static final int AMBER_BG = 0xFF31240E;
     static final int AMBER_STROKE = 0xFF664B1C;
 
     static final int CORAL_FG = 0xFFF4958C;
-    static final int CORAL_BG = 0xFF391616;
+    static final int CORAL_BG = 0xFF371616;
     static final int CORAL_STROKE = 0xFF6E2B2B;
 
     static final int BLUE_FG = 0xFF9AD4F5;
@@ -47,9 +53,30 @@ final class UiTheme {
     static final Typeface SANS_MEDIUM = Typeface.create("sans-serif-medium", Typeface.NORMAL);
     static final Typeface SANS_REGULAR = Typeface.create("sans-serif", Typeface.NORMAL);
     static final Typeface MONO = Typeface.MONOSPACE;
+    private static final DecelerateInterpolator EASE_OUT = new DecelerateInterpolator(1.8f);
 
     static int dp(Context c, float v) {
         return Math.round(v * c.getResources().getDisplayMetrics().density);
+    }
+
+    static void applyTabularNums(TextView tv) {
+        tv.setFontFeatureSettings("tnum");
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    static void attachPressScale(View v) {
+        v.setOnTouchListener((view, ev) -> {
+            if (!ValueAnimator.areAnimatorsEnabled()) return false;
+            int action = ev.getActionMasked();
+            if (action == MotionEvent.ACTION_DOWN) {
+                view.animate().cancel();
+                view.animate().scaleX(0.97f).scaleY(0.97f).setDuration(110L).setInterpolator(EASE_OUT).start();
+            } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                view.animate().cancel();
+                view.animate().scaleX(1f).scaleY(1f).setDuration(150L).setInterpolator(EASE_OUT).start();
+            }
+            return false;
+        });
     }
 
     static GradientDrawable box(Context c, int fill, float radiusDp, int strokeColor, float strokeDp) {
@@ -69,37 +96,75 @@ final class UiTheme {
         return new RippleDrawable(ColorStateList.valueOf(rippleColor), content, mask);
     }
 
-    static TextView pillBadge(Context c, String label, int fg, int bg, int stroke) {
+    static ImageView icon(Context c, int resId, float sizeDp, int tintColor) {
+        ImageView iv = new ImageView(c);
+        iv.setImageResource(resId);
+        iv.setColorFilter(tintColor, PorterDuff.Mode.SRC_IN);
+        int px = dp(c, sizeDp);
+        iv.setLayoutParams(new LinearLayout.LayoutParams(px, px));
+        return iv;
+    }
+
+    static View pillBadge(Context c, String label, int fg, int bg, int stroke) {
+        return iconPillBadge(c, 0, label, fg, bg, stroke);
+    }
+
+    static LinearLayout iconPillBadge(Context c, int iconRes, String label, int fg, int bg, int stroke) {
+        LinearLayout pill = row(c, Gravity.CENTER_VERTICAL);
+        pill.setBackground(box(c, bg, 999f, stroke, stroke != 0 ? 1f : 0f));
+        pill.setPadding(dp(c, iconRes != 0 ? 8 : 9), dp(c, 3.5f), dp(c, 9), dp(c, 3.5f));
+        if (iconRes != 0) {
+            pill.addView(icon(c, iconRes, 12.5f, fg));
+            pill.addView(spacer(c, 4.5f, 1));
+        }
         TextView tv = new TextView(c);
         tv.setText(label);
         tv.setTextSize(11.5f);
         tv.setTypeface(SANS_MEDIUM);
         tv.setTextColor(fg);
-        tv.setBackground(box(c, bg, 999f, stroke, stroke != 0 ? 1f : 0f));
-        tv.setPadding(dp(c, 9), dp(c, 3.5f), dp(c, 9), dp(c, 3.5f));
         tv.setSingleLine(true);
-        return tv;
+        applyTabularNums(tv);
+        pill.addView(tv);
+        return pill;
     }
 
-    static TextView actionChip(Context c, String label, boolean primary, View.OnClickListener click) {
-        TextView tv = new TextView(c);
-        tv.setText(label);
-        tv.setTextSize(13f);
-        tv.setTypeface(SANS_MEDIUM);
-        tv.setGravity(Gravity.CENTER);
-        tv.setTextColor(primary ? ON_MINT : MINT_BRIGHT);
-        tv.setBackground(rippleBox(
+    static LinearLayout actionChip(Context c, String label, boolean primary, View.OnClickListener click) {
+        return iconActionChip(c, 0, label, primary, click);
+    }
+
+    static LinearLayout iconActionChip(Context c, int iconRes, String label, boolean primary, View.OnClickListener click) {
+        int fg = primary ? ON_MINT : MINT_BRIGHT;
+        LinearLayout chip = row(c, Gravity.CENTER);
+        chip.setBackground(rippleBox(
                 c,
                 primary ? MINT : BG_CARD_ALT,
-                12f,
+                10f,
                 primary ? 0 : STROKE_STRONG,
                 primary ? 0f : 1f,
                 primary ? 0x3304241C : 0x3398E6CE));
-        tv.setPadding(dp(c, 14), dp(c, 9), dp(c, 14), dp(c, 9));
-        tv.setClickable(true);
-        tv.setFocusable(true);
-        tv.setOnClickListener(click);
-        return tv;
+        chip.setPadding(dp(c, 14), dp(c, 9), dp(c, 14), dp(c, 9));
+        chip.setMinimumHeight(dp(c, 40));
+        chip.setClickable(true);
+        chip.setFocusable(true);
+        attachPressScale(chip);
+        chip.setOnClickListener(click);
+        if (iconRes != 0) {
+            chip.addView(icon(c, iconRes, 14.5f, fg));
+            if (label != null && !label.isEmpty()) {
+                chip.addView(spacer(c, 6, 1));
+            }
+        }
+        if (label != null && !label.isEmpty()) {
+            TextView tv = new TextView(c);
+            tv.setText(label);
+            tv.setTextSize(13f);
+            tv.setTypeface(SANS_MEDIUM);
+            tv.setTextColor(fg);
+            tv.setSingleLine(true);
+            applyTabularNums(tv);
+            chip.addView(tv);
+        }
+        return chip;
     }
 
     static LinearLayout row(Context c, int gravity) {

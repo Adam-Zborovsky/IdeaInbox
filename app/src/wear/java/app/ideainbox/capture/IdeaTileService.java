@@ -15,7 +15,8 @@ import androidx.wear.tiles.TileService;
 import com.google.common.util.concurrent.ListenableFuture;
 
 public class IdeaTileService extends TileService {
-    private static final String RESOURCES_VERSION = "1";
+    private static final String RESOURCES_VERSION = "2";
+    private static final String RES_MIC = "mic_glyph";
 
     @NonNull
     @Override
@@ -24,9 +25,13 @@ public class IdeaTileService extends TileService {
         return CallbackToFutureAdapter.getFuture(completer -> {
             int queued = Delivery.queue(this).length;
             boolean relay = Vault.prefs(this).getBoolean("relay", false);
-            String subText = queued > 0
-                    ? queued + (queued == 1 ? " note queued" : " notes queued")
-                    : (relay ? "Phone sync active" : "Offline · Local save");
+            int delaySec = Vault.recordDelaySec(this);
+
+            String topStatus = queued > 0
+                    ? (queued == 1 ? "1 queued" : queued + " queued")
+                    : (relay ? "Sync active" : "Local save");
+            int statusDotColor = queued > 0 ? 0xFFF5CC7E : (relay ? 0xFF98E6CE : 0xFF93B8AD);
+            String caption = delaySec > 0 ? "Capture · " + delaySec + "s timer" : "Instant capture";
 
             ActionBuilders.LaunchAction launchRecord = new ActionBuilders.LaunchAction.Builder()
                     .setAndroidActivity(new ActionBuilders.AndroidActivity.Builder()
@@ -44,89 +49,142 @@ public class IdeaTileService extends TileService {
                             .build())
                     .build();
 
-            LayoutElementBuilders.LayoutElement header = new LayoutElementBuilders.Text.Builder()
-                    .setText("IDEA INBOX")
-                    .setFontStyle(new LayoutElementBuilders.FontStyle.Builder()
-                            .setSize(DimensionBuilders.sp(11f))
-                            .setWeight(LayoutElementBuilders.FONT_WEIGHT_BOLD)
-                            .setColor(ColorBuilders.argb(0xFF93B8AD))
-                            .build())
-                    .build();
-
-            LayoutElementBuilders.LayoutElement recordPill = new LayoutElementBuilders.Box.Builder()
-                    .setWidth(DimensionBuilders.dp(154f))
-                    .setHeight(DimensionBuilders.dp(58f))
-                    .setHorizontalAlignment(LayoutElementBuilders.HORIZONTAL_ALIGN_CENTER)
-                    .setVerticalAlignment(LayoutElementBuilders.VERTICAL_ALIGN_CENTER)
+            // Top inset status capsule (taps open Watch Settings directly)
+            LayoutElementBuilders.LayoutElement statusDot = new LayoutElementBuilders.Box.Builder()
+                    .setWidth(DimensionBuilders.dp(6f))
+                    .setHeight(DimensionBuilders.dp(6f))
                     .setModifiers(new ModifiersBuilders.Modifiers.Builder()
-                            .setClickable(new ModifiersBuilders.Clickable.Builder()
-                                    .setId("record_now")
-                                    .setOnClick(launchRecord)
-                                    .build())
                             .setBackground(new ModifiersBuilders.Background.Builder()
-                                    .setColor(ColorBuilders.argb(0xFF98E6CE))
+                                    .setColor(ColorBuilders.argb(statusDotColor))
                                     .setCorner(new ModifiersBuilders.Corner.Builder()
-                                            .setRadius(DimensionBuilders.dp(29f))
+                                            .setRadius(DimensionBuilders.dp(3f))
                                             .build())
                                     .build())
-                            .setSemantics(new ModifiersBuilders.Semantics.Builder()
-                                    .setContentDescription("Record voice idea")
-                                    .build())
-                            .build())
-                    .addContent(new LayoutElementBuilders.Text.Builder()
-                            .setText("●  Record Idea")
-                            .setFontStyle(new LayoutElementBuilders.FontStyle.Builder()
-                                    .setSize(DimensionBuilders.sp(16f))
-                                    .setWeight(LayoutElementBuilders.FONT_WEIGHT_BOLD)
-                                    .setColor(ColorBuilders.argb(0xFF04241C))
-                                    .build())
                             .build())
                     .build();
 
-            LayoutElementBuilders.LayoutElement statusChip = new LayoutElementBuilders.Box.Builder()
-                    .setHorizontalAlignment(LayoutElementBuilders.HORIZONTAL_ALIGN_CENTER)
+            LayoutElementBuilders.LayoutElement statusCapsule = new LayoutElementBuilders.Row.Builder()
                     .setVerticalAlignment(LayoutElementBuilders.VERTICAL_ALIGN_CENTER)
                     .setModifiers(new ModifiersBuilders.Modifiers.Builder()
                             .setClickable(new ModifiersBuilders.Clickable.Builder()
-                                    .setId("open_setup")
+                                    .setId("tile_settings")
                                     .setOnClick(launchSetup)
                                     .build())
                             .setPadding(new ModifiersBuilders.Padding.Builder()
-                                    .setStart(DimensionBuilders.dp(12f))
-                                    .setEnd(DimensionBuilders.dp(12f))
-                                    .setTop(DimensionBuilders.dp(6f))
-                                    .setBottom(DimensionBuilders.dp(6f))
+                                    .setStart(DimensionBuilders.dp(10f))
+                                    .setEnd(DimensionBuilders.dp(10f))
+                                    .setTop(DimensionBuilders.dp(4f))
+                                    .setBottom(DimensionBuilders.dp(4f))
                                     .build())
                             .setBackground(new ModifiersBuilders.Background.Builder()
-                                    .setColor(ColorBuilders.argb(0xFF0A2E25))
+                                    .setColor(ColorBuilders.argb(0xFF052019))
                                     .setCorner(new ModifiersBuilders.Corner.Builder()
-                                            .setRadius(DimensionBuilders.dp(14f))
+                                            .setRadius(DimensionBuilders.dp(12f))
                                             .build())
                                     .build())
+                            .setBorder(new ModifiersBuilders.Border.Builder()
+                                    .setWidth(DimensionBuilders.dp(1f))
+                                    .setColor(ColorBuilders.argb(0xFF174E3F))
+                                    .build())
                             .build())
+                    .addContent(statusDot)
+                    .addContent(new LayoutElementBuilders.Spacer.Builder().setWidth(DimensionBuilders.dp(5f)).build())
                     .addContent(new LayoutElementBuilders.Text.Builder()
-                            .setText(subText)
+                            .setText(topStatus)
                             .setFontStyle(new LayoutElementBuilders.FontStyle.Builder()
-                                    .setSize(DimensionBuilders.sp(11.5f))
+                                    .setSize(DimensionBuilders.sp(11f))
+                                    .setWeight(LayoutElementBuilders.FONT_WEIGHT_BOLD)
                                     .setColor(ColorBuilders.argb(0xFFD7EEE9))
                                     .build())
                             .build())
                     .build();
 
-            LayoutElementBuilders.Spacer gapTop = new LayoutElementBuilders.Spacer.Builder()
-                    .setHeight(DimensionBuilders.dp(10f))
-                    .build();
-            LayoutElementBuilders.Spacer gapBottom = new LayoutElementBuilders.Spacer.Builder()
-                    .setHeight(DimensionBuilders.dp(10f))
+            // Center concentric glowing Mint Mic Pod (hardware widget aesthetic)
+            LayoutElementBuilders.LayoutElement innerMicCircle = new LayoutElementBuilders.Box.Builder()
+                    .setWidth(DimensionBuilders.dp(60f))
+                    .setHeight(DimensionBuilders.dp(60f))
+                    .setHorizontalAlignment(LayoutElementBuilders.HORIZONTAL_ALIGN_CENTER)
+                    .setVerticalAlignment(LayoutElementBuilders.VERTICAL_ALIGN_CENTER)
+                    .setModifiers(new ModifiersBuilders.Modifiers.Builder()
+                            .setBackground(new ModifiersBuilders.Background.Builder()
+                                    .setColor(ColorBuilders.argb(0xFF98E6CE))
+                                    .setCorner(new ModifiersBuilders.Corner.Builder()
+                                            .setRadius(DimensionBuilders.dp(30f))
+                                            .build())
+                                    .build())
+                            .build())
+                    .addContent(new LayoutElementBuilders.Image.Builder()
+                            .setResourceId(RES_MIC)
+                            .setWidth(DimensionBuilders.dp(28f))
+                            .setHeight(DimensionBuilders.dp(28f))
+                            .setColorFilter(new LayoutElementBuilders.ColorFilter.Builder()
+                                    .setTint(ColorBuilders.argb(0xFF04241C))
+                                    .build())
+                            .build())
                     .build();
 
-            LayoutElementBuilders.Column column = new LayoutElementBuilders.Column.Builder()
+            LayoutElementBuilders.LayoutElement outerMicHalo = new LayoutElementBuilders.Box.Builder()
+                    .setWidth(DimensionBuilders.dp(74f))
+                    .setHeight(DimensionBuilders.dp(74f))
                     .setHorizontalAlignment(LayoutElementBuilders.HORIZONTAL_ALIGN_CENTER)
-                    .addContent(header)
-                    .addContent(gapTop)
-                    .addContent(recordPill)
-                    .addContent(gapBottom)
-                    .addContent(statusChip)
+                    .setVerticalAlignment(LayoutElementBuilders.VERTICAL_ALIGN_CENTER)
+                    .setModifiers(new ModifiersBuilders.Modifiers.Builder()
+                            .setClickable(new ModifiersBuilders.Clickable.Builder()
+                                    .setId("record_pod")
+                                    .setOnClick(launchRecord)
+                                    .build())
+                            .setBackground(new ModifiersBuilders.Background.Builder()
+                                    .setColor(ColorBuilders.argb(0xFF103D31))
+                                    .setCorner(new ModifiersBuilders.Corner.Builder()
+                                            .setRadius(DimensionBuilders.dp(37f))
+                                            .build())
+                                    .build())
+                            .setBorder(new ModifiersBuilders.Border.Builder()
+                                    .setWidth(DimensionBuilders.dp(1.5f))
+                                    .setColor(ColorBuilders.argb(0xFF28735E))
+                                    .build())
+                            .setSemantics(new ModifiersBuilders.Semantics.Builder()
+                                    .setContentDescription("Record voice idea")
+                                    .build())
+                            .build())
+                    .addContent(innerMicCircle)
+                    .build();
+
+            LayoutElementBuilders.LayoutElement bottomCaption = new LayoutElementBuilders.Text.Builder()
+                    .setText(caption)
+                    .setFontStyle(new LayoutElementBuilders.FontStyle.Builder()
+                            .setSize(DimensionBuilders.sp(12f))
+                            .setWeight(LayoutElementBuilders.FONT_WEIGHT_NORMAL)
+                            .setColor(ColorBuilders.argb(0xFF93B8AD))
+                            .build())
+                    .build();
+
+            // Concentric circular widget card inset from watch bezel
+            LayoutElementBuilders.LayoutElement widgetCard = new LayoutElementBuilders.Box.Builder()
+                    .setWidth(DimensionBuilders.dp(174f))
+                    .setHeight(DimensionBuilders.dp(174f))
+                    .setHorizontalAlignment(LayoutElementBuilders.HORIZONTAL_ALIGN_CENTER)
+                    .setVerticalAlignment(LayoutElementBuilders.VERTICAL_ALIGN_CENTER)
+                    .setModifiers(new ModifiersBuilders.Modifiers.Builder()
+                            .setBackground(new ModifiersBuilders.Background.Builder()
+                                    .setColor(ColorBuilders.argb(0xFF07261E))
+                                    .setCorner(new ModifiersBuilders.Corner.Builder()
+                                            .setRadius(DimensionBuilders.dp(87f))
+                                            .build())
+                                    .build())
+                            .setBorder(new ModifiersBuilders.Border.Builder()
+                                    .setWidth(DimensionBuilders.dp(1f))
+                                    .setColor(ColorBuilders.argb(0xFF164B3D))
+                                    .build())
+                            .build())
+                    .addContent(new LayoutElementBuilders.Column.Builder()
+                            .setHorizontalAlignment(LayoutElementBuilders.HORIZONTAL_ALIGN_CENTER)
+                            .addContent(statusCapsule)
+                            .addContent(new LayoutElementBuilders.Spacer.Builder().setHeight(DimensionBuilders.dp(9f)).build())
+                            .addContent(outerMicHalo)
+                            .addContent(new LayoutElementBuilders.Spacer.Builder().setHeight(DimensionBuilders.dp(8f)).build())
+                            .addContent(bottomCaption)
+                            .build())
                     .build();
 
             LayoutElementBuilders.Box root = new LayoutElementBuilders.Box.Builder()
@@ -136,10 +194,10 @@ public class IdeaTileService extends TileService {
                     .setVerticalAlignment(LayoutElementBuilders.VERTICAL_ALIGN_CENTER)
                     .setModifiers(new ModifiersBuilders.Modifiers.Builder()
                             .setBackground(new ModifiersBuilders.Background.Builder()
-                                    .setColor(ColorBuilders.argb(0xFF031914))
+                                    .setColor(ColorBuilders.argb(0xFF02130F))
                                     .build())
                             .build())
-                    .addContent(column)
+                    .addContent(widgetCard)
                     .build();
 
             TileBuilders.Tile tile = new TileBuilders.Tile.Builder()
@@ -166,6 +224,14 @@ public class IdeaTileService extends TileService {
         return CallbackToFutureAdapter.getFuture(completer -> {
             completer.set(new ResourceBuilders.Resources.Builder()
                     .setVersion(RESOURCES_VERSION)
+                    .addIdToImageMapping(
+                            RES_MIC,
+                            new ResourceBuilders.ImageResource.Builder()
+                                    .setAndroidResourceByResId(
+                                            new ResourceBuilders.AndroidImageResourceByResId.Builder()
+                                                    .setResourceId(R.drawable.ic_mic_tile)
+                                                    .build())
+                                    .build())
                     .build());
             return "idea-tile-resources";
         });

@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="phone_widget_desc">One-tap voice capture and live inbox summary</string>
+    <string name="widget_quick_desc">Compact mic pod (2x1 or 1x1) for instant voice capture</string>
+    <string name="widget_strip_desc">Dashboard strip (4x1) with note counts, card status, and capture trigger</string>
+    <string name="widget_digest_desc">Recent thoughts digest (4x2) with direct links to your latest transcripts</string>
 </resources>
