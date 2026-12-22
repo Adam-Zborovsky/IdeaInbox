@@ -5,3 +5,16 @@ local.properties
 *.jks
 *.keystore
 .kotlin/
+
+# Private server state and Python artifacts
+__pycache__/
+*.py[cod]
+.venv/
+.env
+.env.*
+*.sqlite*
+*.db
+*.db-*
+*.m4a
+*.wav
+*.worker.lock
