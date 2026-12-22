@@ -1,6 +1,47 @@
 plugins { id 'com.android.application' version '9.0.1' }
 dependencies { implementation 'com.google.android.gms:play-services-wearable:19.0.0' }
+// Both flavors must share a signing identity for Wear Data Layer.
+def signingDir = new File(System.getProperty('user.home'), '.android/ideainbox')
+def releaseStore = new File(signingDir, 'release.p12')
+def protectedPassword = new File(signingDir, 'password.dpapi')
+def canSign = releaseStore.isFile() && protectedPassword.isFile() && System.getProperty('os.name').startsWith('Windows')
+
+def readSigningPassword = {
+    // Capture privately, never forward the password to Gradle's console or command line.
+    def script = '''
+        $ErrorActionPreference = 'Stop'
+        Add-Type -AssemblyName System.Security
+        $blob = [IO.File]::ReadAllBytes('password.dpapi')
+        $raw = [Security.Cryptography.ProtectedData]::Unprotect($blob, $null, [Security.Cryptography.DataProtectionScope]::CurrentUser)
+        [Console]::Write([Convert]::ToBase64String($raw))
+    '''
+    def shell = new File(System.getenv('SystemRoot'), 'System32/WindowsPowerShell/v1.0/powershell.exe')
+    def child = new ProcessBuilder(shell.absolutePath, '-NoProfile', '-NonInteractive', '-Command', script)
+        .directory(signingDir).redirectError(ProcessBuilder.Redirect.DISCARD).start()
+    def password = child.inputStream.getText('UTF-8').trim()
+    if (child.waitFor() != 0 || !password) {
+        throw new GradleException('Unable to unlock IdeaInbox signing credentials for this Windows user.')
+    }
+    return password
+}
+
 android {
+ if (canSign) {
+     if (gradle.startParameter.configurationCacheRequested) {
+         throw new GradleException('Use --no-configuration-cache to keep signing credentials out of the configuration cache.')
+     }
+     def secret = readSigningPassword()
+     signingConfigs {
+         release {
+             storeFile = releaseStore
+             storeType = 'PKCS12'
+             storePassword = secret
+             keyAlias = 'ideainbox'
+             keyPassword = secret
+         }
+     }
+     buildTypes.release.signingConfig = signingConfigs.release
+ }
  namespace 'app.ideainbox.capture'
  compileSdk 36
  defaultConfig { applicationId 'app.ideainbox.capture'; minSdk 30; targetSdk 36; versionCode 1; versionName '0.1' }

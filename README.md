@@ -8,6 +8,19 @@ Local only until setup. Do not uninstall or clear storage with queued notes. Int
 
 Validate by disabling connectivity, recording on watch, reconnecting, then checking one UUID in server DB, one transcript, and queue drain on both devices. Repeat with phone locked, a nonmatching receipt, expired token, interruption and reboot. Watch retains file until ack. If transfer stalls check both app versions and Google Play services. Never delete unsent notes to fix a stall.
 
+## Signed releases (Windows)
+
+Both flavors use one certificate. The signing PC uses `%USERPROFILE%\.android\ideainbox\release.p12` (PKCS12, alias `ideainbox`) and `password.dpapi` (Windows CurrentUser DPAPI protecting raw random bytes; their Base64 representation is the password). Neither file belongs in Git. Without this pair, release builds are unsigned and release install tasks are unavailable. Keep the configuration cache off for signing. Back up the keystore and its recoverable password in secure storage before replacing the Windows profile; the DPAPI file alone is not portable.
+
+```powershell
+.\gradlew.bat assemblePhoneRelease assembleWearRelease
+adb devices
+adb -s <phone-serial> install -r app/build/outputs/apk/phone/release/app-phone-release.apk
+adb -s <watch-serial> install -r app/build/outputs/apk/wear/release/app-wear-release.apk
+```
+
+Replace the serial placeholders. With only the intended target connected, ` .\gradlew.bat installPhoneRelease` or ` .\gradlew.bat installWearRelease` builds and installs in one step. Never install both variants onto the same device. A debug install has a different signer; preserve pending recordings before removing it. Future release updates must retain the same key.
+
 ## Server
 
 [Server code, tests and setup](server/README.md) live in `server/`. The Android project remains at the repository root. Paperband is an optional briefing consumer, not a server dependency.

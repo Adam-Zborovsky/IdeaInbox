@@ -4,6 +4,14 @@ build/
 local.properties
 *.jks
 *.keystore
+*.p12
+*.pfx
+*.dpapi
+key.properties
+signing.properties
+keystore.properties
+*.apk
+*.aab
 .kotlin/
 
 # Private server state and Python artifacts
