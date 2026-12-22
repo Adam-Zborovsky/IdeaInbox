@@ -2,6 +2,12 @@
 
 No automatic installation. This server is independent of Paperband. Its optional briefing consumer reads only shared cards. Use a private directory (0700, umask 077) outside Git. `DB` denotes a dedicated SQLite file there. `SERVER` denotes this directory. Run the session/worker under the default profile, from the Hermes installation directory with its venv Python. Local faster-whisper base must be cached. Python 3.11+, Linux, prlimit, ffprobe and ffmpeg required. The live smoke also uses ffmpeg flite and the currently configured default OpenAI Codex model.
 
+## Paired releases
+
+Ship Android API changes and their server handlers in the same revision. Deploy the compatible server before installing the app. `idea_ingest.py` owns the API; `idea_bridge.py` forwards authenticated `/v1/` requests to loopback without feature switches or a second endpoint list. Keep admin-only functions outside this namespace. The existing `IDEA_UPLOAD_TOKEN` is a **full private inbox credential**, including audio, sync and edits. Never distribute it as a write-only token.
+
+The bridge requires `aiohttp` 3.14.3 and the host-specific `IDEA_HOST` and `IDEA_BRIDGE_IP` environment settings. Bind only on the private tunnel network. Run `python -m unittest discover -s server` from the repository root in the bridge environment. Verify the public list, detail and audio endpoints and reject unauthenticated calls before rolling out the client.
+
 ## Verify first
 
 From `server/`: `python3 -m unittest test_idea_ingest test_idea_transcribe test_idea_session`. From Hermes installation: `./venv/bin/python "$SERVER/idea_smoke.py"`. Smoke uses synthetic speech, a disposable loopback server and temporary DB. The remote model sees synthetic text; no real publication. Expect 201 followed by 200, one transcript and one ballot title, no duplicate.
