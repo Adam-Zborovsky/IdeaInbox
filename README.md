@@ -16,6 +16,11 @@ Idea Inbox is a voice notebook for Wear OS and Android. It works when the phone 
 | :---: | :---: | :---: | :---: |
 | <img src="docs/screenshots/mobile-recordings.png" width="190" alt="Mobile recordings history" /> | <img src="docs/screenshots/mobile-detail.png" width="190" alt="Mobile recording transcript and player" /> | <img src="docs/screenshots/mobile-cards.png" width="190" alt="Hermes idea cards triage" /> | <img src="docs/screenshots/mobile-settings.png" width="190" alt="Mobile settings screen" /> |
 
+### Watch (Galaxy Watch 8 Classic · Wear OS)
+
+| Wrist Capture |
+| :---: |
+| <img src="docs/screenshots/watch-capture.png" width="210" alt="Galaxy Watch 8 Classic recording screen" /> |
 
 ## One recording, two decisions
 
