@@ -26,3 +26,8 @@ __pycache__/
 *.m4a
 *.wav
 *.worker.lock
+/server/data/
+/server/config/
+/server/tmp/
+/server/*.log
+/server/deploy/*.local

@@ -115,6 +115,17 @@ Run `.\gradlew.bat --no-configuration-cache :app:signingReport` to compare the t
 
 **To review:** browse **Recordings** or **Idea Cards** directly in the Android app (or via the [server CLI commands](server/README.md#private-operator-workflow)) to read transcripts, answer clarification questions, archive cards, or toggle Paperband briefing sharing. Answering a clarification returns the card to `revisit` for the next worker tick and resets briefing sharing.
 
+### Where recordings live
+
+| Component | Responsibility |
+| --- | --- |
+| Idea Inbox · `server/.venv` | Accepts uploads, serves the inbox and transcribes audio locally. |
+| `server/data/idea-inbox.sqlite3` | Stores recordings, transcripts, cards and their review history. Back up this database, not just the Git repository. |
+| Hermes · separate environment | Interprets transcripts using the default profile. Idea Inbox does not install packages into Hermes or system Python. |
+| Paperband · optional | Reads only the shared-card preview. Recording and processing work without it. |
+
+The database, `.env`, private context and virtual environment are ignored by Git. **A fresh clone does not restore your inbox.** See the [operator guide](server/README.md) for verification and migration instructions.
+
 ## Privacy
 
 | Boundary | Data involved |
@@ -134,7 +145,7 @@ There is no automatic server expiration policy. Choose a server retention and ba
 
 ```bash
 # Python server unit & integration suite
-python3 -m unittest discover -s server -v
+server/.venv/bin/python -m unittest discover -s server -v
 ```
 
 The [live smoke test](server/idea_smoke.py) uses synthetic speech, a disposable database and the configured model. It checks upload, retry, transcription, interpretation and the opt-in briefing preview without publishing a report.

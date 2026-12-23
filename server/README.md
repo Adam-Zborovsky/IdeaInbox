@@ -1,6 +1,45 @@
 # Idea Inbox — private pilot
 
-No automatic installation. This server is independent of Paperband. Its optional briefing consumer reads only shared cards. Use a private directory (0700, umask 077) outside Git. `DB` denotes a dedicated SQLite file there. `SERVER` denotes this directory. Run the session/worker under the default profile, from the Hermes installation directory with its venv Python. Local faster-whisper base must be cached. Python 3.11+, Linux, prlimit, ffprobe and ffmpeg required. The live smoke also uses ffmpeg flite and the currently configured default OpenAI Codex model.
+## Verify a running installation
+
+From the repository root:
+
+```bash
+cd server
+uv pip check --python .venv/bin/python
+.venv/bin/python -m unittest discover -s .
+systemctl --user is-active ideainbox.service ideainbox-bridge.service ideainbox-worker.timer
+journalctl --user -u ideainbox-worker.service -n 8 --no-pager
+```
+
+The worker is a **oneshot** service. It normally shows `inactive` between successful runs. Look for a recent completion, a running timer, and a backlog that drains. On the phone, use **Test connection** and replay a synced recording. Neither action tests the watch relay.
+
+For an end-to-end test without inserting a recording into your inbox, run this from `server/`. It sends synthetic text to the configured model and uses a temporary database:
+
+```bash
+export IDEA_HERMES_CWD="$HOME/.hermes/hermes-agent"
+export IDEA_HERMES_PYTHON="$IDEA_HERMES_CWD/venv/bin/python"
+export HERMES_HOME="$HOME/.hermes"
+.venv/bin/python idea_smoke.py
+```
+
+Expect `201` on first upload, `200` on replay, one transcript and one shared preview. This does not publish a briefing.
+
+## One-time migration from Hermes cron storage
+
+Run from `~/apps/IdeaInbox/server` as the deployment user, not root. Use only with the original systemd user units, `IDEA_HOST` in the bridge unit, and Paperband’s updated reader. Do not run on a fresh or already migrated installation. This is not an update command.
+
+```bash
+bash deploy/prepare.sh && .venv/bin/python deploy/migrate.py
+```
+
+Preparation installs only into `.venv`, runs tests and a synthetic remote-model probe. The migration waits for an idle worker, briefly pauses uploads, verifies a SQLite backup, installs systemd user overrides, and checks local and external status. The existing base units and tunnel must already exist. On failure check the printed recovery directory and `journalctl --user -u ideainbox.service -u ideainbox-worker.service -u ideainbox-bridge.service`. Do not rerun over a partially moved database. Keep `~/.local/state/ideainbox-backups/` private.
+
+`data/`, `config/`, `tmp/`, `.env` and `.venv/` are local only. Never use `git clean -x` or replace the working tree without backing up private data first. The worker runs transcription in the project venv; only its interpretation subprocess uses `IDEA_HERMES_PYTHON` with `IDEA_HERMES_CWD` pointing to the existing Hermes installation. Never install or uninstall packages from that interpreter for this project.
+
+## Requirements
+
+This server is independent of Paperband. Its optional briefing consumer reads only shared cards. Use an ignored private directory (0700, umask 077). `DB` denotes a dedicated SQLite file there. `SERVER` denotes this directory. Use the project venv for the API, bridge and worker. Use the default Hermes profile for interpretation. Local faster-whisper base must be cached. Python 3.11+, Linux, prlimit, ffprobe and ffmpeg required. The live smoke also uses ffmpeg flite and the currently configured default OpenAI Codex model.
 
 ## Paired releases
 
@@ -8,21 +47,31 @@ Ship Android API changes and their server handlers in the same revision. Deploy 
 
 The bridge requires `aiohttp` 3.14.3 and the host-specific `IDEA_HOST` and `IDEA_BRIDGE_IP` environment settings. Bind only on the private tunnel network. Run `python -m unittest discover -s server` from the repository root in the bridge environment. Verify the public list, detail and audio endpoints and reject unauthenticated calls before rolling out the client.
 
-## Verify first
+## Local setup for development
 
-From `server/`: `python3 -m unittest test_idea_ingest test_idea_transcribe test_idea_session`. From Hermes installation: `./venv/bin/python "$SERVER/idea_smoke.py"`. Smoke uses synthetic speech, a disposable loopback server and temporary DB. The remote model sees synthetic text; no real publication. Expect 201 followed by 200, one transcript and one ballot title, no duplicate.
+From `server/` with `uv` installed:
+
+```bash
+umask 077
+uv venv --python 3.11 .venv
+uv pip install --python .venv/bin/python -r requirements.txt
+export SERVER="$PWD" DB="$PWD/data/idea-inbox.sqlite3" CONTEXT="$PWD/config/context.txt"
+mkdir -p data config tmp
+```
+
+Use the Hermes variables above when running the worker manually. Keep credentials in a protected service environment file, not the shell history. The deployment overrides in `deploy/` extend existing units; they are not standalone service files.
 
 ## Private operator workflow
 
-1. Supply `IDEA_UPLOAD_TOKEN` from a protected service secret (dedicated random URL-safe token, minimum 32 characters, never in arguments). `python3 "$SERVER/idea_ingest.py" --db "$DB"` listens on 127.0.0.1:8787. No debug HTTP endpoint should be internet-facing. Require TLS, proxy request limits and rate limiting before pairing Android. Authenticated endpoints (all `Authorization: Bearer <IDEA_UPLOAD_TOKEN>`):
+1. Supply `IDEA_UPLOAD_TOKEN` from a protected service secret (dedicated random URL-safe token, minimum 32 characters, never in arguments). `"$SERVER/.venv/bin/python" "$SERVER/idea_ingest.py" --db "$DB"` listens on 127.0.0.1:8787. No debug HTTP endpoint should be internet-facing. Require TLS, proxy request limits and rate limiting before pairing Android. Authenticated endpoints (all `Authorization: Bearer <IDEA_UPLOAD_TOKEN>`):
    - `PUT /v1/ideas/<lowercase UUID>` — raw `audio/mp4`, `X-Idea-Source: watch` or `phone`, `X-Captured-At` UTC `Z`. Cap 10 MiB / 305 seconds. Never replaces a conflicting UUID.
    - `GET /v1/status` — queue and open-card counts for mobile connection diagnostics.
    - `GET /v1/ideas?limit=150`, `GET /v1/ideas/<uuid>`, `GET /v1/ideas/<uuid>/audio` — syncs capture status, local Whisper transcripts, Hermes idea cards, and on-demand audio playback to the paired phone.
    - `POST /v1/ideas/<uuid>/retry` — re-queues a `failed` or `needs_review` transcript for the next worker tick.
    - `POST /v1/cards/<card_id>/answer|archive|reopen|share|unshare` — answers clarification questions (queuing `revisit` for the next worker tick), archives/restores cards, or toggles Paperband briefing opt-in from the mobile app.
-2. `./venv/bin/python "$SERVER/idea_worker.py" "$DB" --context "$CONTEXT"` processes a bounded batch. CONTEXT is a short reviewed text file, not a credential or a raw session dump. Refresh dated project facts on change. Worker rereads per run. Use one scheduler only. Monitor nonzero exit, old unprocessed captures, failed/needs_review counts and missing worker ticks independently. No timer installed by this change.
-3. `./venv/bin/python "$SERVER/idea_session.py" "$DB" list` displays private notes locally. Same prefix with `answer --id FULL_ID` reads clarification from stdin; run worker again to revise. `archive --id FULL_ID` retires a card. `share --id FULL_ID` opts in a title and question to briefing input; subsequent clarification resets sharing. IDs in previews are abbreviated, not CLI keys.
-4. Only the dedicated file `~/.hermes/cron/state/idea-inbox.sqlite3` is considered by Paperband’s optional `today()` reader. Use a different DB during testing. The current input is a preview, not confirmation that the briefing renderer includes it. Before scheduling, verify authoring prompt and delivery deduplication. Unshared cards remain private. A dedicated logical session ID is stored per database; continuity comes from structured records and supplied context, not automatic access to all chats. Model tools and automatic memory are disabled. Research produces a proposed plan, not external browsing. No task execution.
+2. `"$SERVER/.venv/bin/python" "$SERVER/idea_worker.py" "$DB" --context "$CONTEXT"` processes a bounded batch. CONTEXT is a short reviewed text file, not a credential or a raw session dump. Refresh dated project facts on change. Worker rereads per run. Use one scheduler only. Monitor nonzero exit, old unprocessed captures, failed/needs_review counts and missing worker ticks independently. No timer installed by this change.
+3. `"$SERVER/.venv/bin/python" "$SERVER/idea_session.py" "$DB" list` displays private notes locally. Same prefix with `answer --id FULL_ID` reads clarification from stdin; run worker again to revise. `archive --id FULL_ID` retires a card. `share --id FULL_ID` opts in a title and question to briefing input; subsequent clarification resets sharing. IDs in previews are abbreviated, not CLI keys.
+4. Paperband reads `~/apps/IdeaInbox/server/data/idea-inbox.sqlite3` after migration and falls back to the old cron state path before cutover. Use a different DB during testing. The current input is a preview, not confirmation that the briefing renderer includes it. Before scheduling, verify authoring prompt and delivery deduplication. Unshared cards remain private. A dedicated logical session ID is stored per database; continuity comes from structured records and supplied context, not automatic access to all chats. Model tools and automatic memory are disabled. Research produces a proposed plan, not external browsing. No task execution.
 
 ## Privacy / release gates
 

@@ -14,11 +14,14 @@ def tick(path,context):
     with path.with_suffix('.worker.lock').open('a') as owner, closing(sqlite3.connect(path)) as conn:
         fcntl.flock(owner,fcntl.LOCK_EX | fcntl.LOCK_NB)
         subprocess.run([sys.executable,str(here/'idea_transcribe.py'),str(path),'--limit','3'],check=True,timeout=300)
-        cmd=[sys.executable,str(here/'idea_session.py'),str(path),'next']
+        # Only the interpretation subprocess needs the Hermes installation.
+        interpreter = os.environ.get('IDEA_HERMES_PYTHON', sys.executable)
+        cmd=[interpreter,str(here/'idea_session.py'),str(path),'next']
         if context:
             cmd.extend(['--context',str(context)])
         for _ in range(3):
-            result=subprocess.run(cmd,check=True,timeout=180,stdout=subprocess.PIPE,text=True)
+            result=subprocess.run(cmd,check=True,timeout=180,stdout=subprocess.PIPE,text=True,
+                                  cwd=os.environ.get('IDEA_HERMES_CWD'))
             if result.stdout.strip().endswith('idle'):
                 break
         counts=dict(conn.execute('SELECT status,count(*) FROM transcripts GROUP BY status'))
