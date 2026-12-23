@@ -47,6 +47,11 @@ final class UiTheme {
     static final int CORAL_BG = 0xFF371616;
     static final int CORAL_STROKE = 0xFF6E2B2B;
 
+    // Countdown / dismiss red (stronger than coral, clearly distinct from amber warnings)
+    static final int RED_FG = 0xFFFF6B63;
+    static final int RED_BG = 0xFF411212;
+    static final int RED_STROKE = 0xFF9A2E2E;
+
     static final int BLUE_FG = 0xFF9AD4F5;
     static final int BLUE_BG = 0xFF102E3F;
 

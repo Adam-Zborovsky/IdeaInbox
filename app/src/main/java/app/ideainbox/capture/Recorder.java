@@ -9,7 +9,9 @@ import android.content.Context;
 import android.content.Intent;
 import android.media.MediaRecorder;
 import android.os.Build;
+import android.os.Handler;
 import android.os.IBinder;
+import android.os.Looper;
 import android.os.SystemClock;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
@@ -18,9 +20,22 @@ import java.util.UUID;
 
 public class Recorder extends Service {
     static volatile boolean active;
+    static volatile boolean endingCountdown;
+    static volatile long endingDeadlineMs;
+    static volatile long endingTotalMs;
     static volatile String status = "Ready";
     static long started;
+    private static long pausedStartedAt;
+    private static long accumulatedPausedMs;
     private static volatile MediaRecorder liveRef;
+
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final Runnable finalizeSaveRunnable = () -> {
+        if (active && endingCountdown) {
+            finish(false);
+        }
+    };
+
     private MediaRecorder recorder;
     private File draft;
 
@@ -36,9 +51,15 @@ public class Recorder extends Service {
         }
     }
 
+    static long elapsedRecordingMs() {
+        if (!active) return 0L;
+        long now = endingCountdown && pausedStartedAt > 0L ? pausedStartedAt : SystemClock.elapsedRealtime();
+        return Math.max(0L, now - started - accumulatedPausedMs);
+    }
+
     static int currentAmplitude() {
         MediaRecorder r = liveRef;
-        if (!active || r == null) return 0;
+        if (!active || endingCountdown || r == null) return 0;
         try {
             return r.getMaxAmplitude();
         } catch (RuntimeException ex) {
@@ -59,7 +80,51 @@ public class Recorder extends Service {
             return START_NOT_STICKY;
         }
         String action = intent.getAction();
+        if ("end_timer".equals(action)) {
+            if (!active) {
+                stopSelf();
+                return START_NOT_STICKY;
+            }
+            int delaySec = Vault.endRecordDelaySec(this);
+            if (delaySec <= 0) {
+                finish(false);
+                return START_NOT_STICKY;
+            }
+            if (!endingCountdown) {
+                try {
+                    if (recorder != null) recorder.pause();
+                } catch (RuntimeException ignored) {
+                }
+                pausedStartedAt = SystemClock.elapsedRealtime();
+                endingTotalMs = delaySec * 1000L;
+                endingDeadlineMs = pausedStartedAt + endingTotalMs;
+                endingCountdown = true;
+                status = "Saving…";
+                mainHandler.removeCallbacks(finalizeSaveRunnable);
+                mainHandler.postDelayed(finalizeSaveRunnable, endingTotalMs);
+                StateNotifier.notifyChanged(this);
+            }
+            return START_NOT_STICKY;
+        }
+        if ("resume".equals(action)) {
+            if (active && endingCountdown) {
+                mainHandler.removeCallbacks(finalizeSaveRunnable);
+                try {
+                    if (recorder != null) recorder.resume();
+                } catch (RuntimeException ignored) {
+                }
+                if (pausedStartedAt > 0L) {
+                    accumulatedPausedMs += Math.max(0L, SystemClock.elapsedRealtime() - pausedStartedAt);
+                }
+                pausedStartedAt = 0L;
+                endingCountdown = false;
+                status = "Recording";
+                StateNotifier.notifyChanged(this);
+            }
+            return START_NOT_STICKY;
+        }
         if (!"record".equals(action)) {
+            mainHandler.removeCallbacks(finalizeSaveRunnable);
             if (active) finish("discard".equals(action));
             else stopSelf();
             return START_NOT_STICKY;
@@ -100,6 +165,9 @@ public class Recorder extends Service {
             recorder.start();
             liveRef = recorder;
             started = SystemClock.elapsedRealtime();
+            pausedStartedAt = 0L;
+            accumulatedPausedMs = 0L;
+            endingCountdown = false;
             active = true;
             status = "Recording";
             buzz(this, 45);
@@ -114,7 +182,10 @@ public class Recorder extends Service {
     }
 
     void release() {
+        mainHandler.removeCallbacks(finalizeSaveRunnable);
         liveRef = null;
+        endingCountdown = false;
+        pausedStartedAt = 0L;
         if (recorder != null) {
             try {
                 recorder.release();
@@ -126,17 +197,26 @@ public class Recorder extends Service {
     }
 
     void finish(boolean discard) {
+        mainHandler.removeCallbacks(finalizeSaveRunnable);
         boolean stopped = false;
         try {
-            recorder.stop();
-            stopped = true;
+            if (endingCountdown && recorder != null) {
+                try {
+                    recorder.resume();
+                } catch (RuntimeException ignored) {
+                }
+            }
+            if (recorder != null) {
+                recorder.stop();
+                stopped = true;
+            }
         } catch (RuntimeException bad) {
             status = "Interrupted · check draft";
         } finally {
             release();
         }
         if (discard) {
-            status = draft.delete() ? "Discarded" : "Draft retained";
+            status = (draft != null && draft.delete()) ? "Discarded" : "Draft retained";
         } else if (stopped) {
             File done = new File(getFilesDir(), draft.getName().replace(".part", ".m4a"));
             if (draft.length() > 0 && draft.renameTo(done)) {
@@ -153,6 +233,7 @@ public class Recorder extends Service {
     }
 
     public void onDestroy() {
+        mainHandler.removeCallbacks(finalizeSaveRunnable);
         if (active) finish(false);
         super.onDestroy();
     }

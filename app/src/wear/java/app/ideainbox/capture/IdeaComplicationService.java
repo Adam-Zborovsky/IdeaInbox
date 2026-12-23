@@ -13,6 +13,9 @@ import androidx.wear.watchface.complications.data.MonochromaticImage;
 import androidx.wear.watchface.complications.data.MonochromaticImageComplicationData;
 import androidx.wear.watchface.complications.data.PlainComplicationText;
 import androidx.wear.watchface.complications.data.ShortTextComplicationData;
+import androidx.wear.watchface.complications.data.SmallImage;
+import androidx.wear.watchface.complications.data.SmallImageComplicationData;
+import androidx.wear.watchface.complications.data.SmallImageType;
 import androidx.wear.watchface.complications.datasource.ComplicationDataSourceService;
 import androidx.wear.watchface.complications.datasource.ComplicationRequest;
 
@@ -31,9 +34,8 @@ public class IdeaComplicationService extends ComplicationDataSourceService {
     }
 
     private ComplicationData buildData(ComplicationType type, int queued, PendingIntent tap) {
-        MonochromaticImage icon = new MonochromaticImage.Builder(
-                Icon.createWithResource(this, R.drawable.ic_mic_tile)
-        ).build();
+        Icon rawIcon = Icon.createWithResource(this, R.drawable.ic_mic_tile);
+        MonochromaticImage monoIcon = new MonochromaticImage.Builder(rawIcon).build();
         PlainComplicationText contentDesc = new PlainComplicationText.Builder("Record Idea Inbox note").build();
 
         if (type == ComplicationType.SHORT_TEXT) {
@@ -43,22 +45,30 @@ public class IdeaComplicationService extends ComplicationDataSourceService {
                     contentDesc
             )
                     .setTitle(new PlainComplicationText.Builder("Idea").build())
-                    .setMonochromaticImage(icon)
+                    .setMonochromaticImage(monoIcon)
                     .setTapAction(tap)
                     .build();
         }
         if (type == ComplicationType.LONG_TEXT) {
-            String longLabel = queued > 0 ? "Record · " + queued + " queued" : "Record Idea";
+            String longLabel = queued > 0 ? "Capture · " + queued + " queued" : "Capture idea";
             return new LongTextComplicationData.Builder(
                     new PlainComplicationText.Builder(longLabel).build(),
                     contentDesc
             )
-                    .setMonochromaticImage(icon)
+                    .setMonochromaticImage(monoIcon)
                     .setTapAction(tap)
                     .build();
         }
         if (type == ComplicationType.MONOCHROMATIC_IMAGE) {
-            return new MonochromaticImageComplicationData.Builder(icon, contentDesc)
+            return new MonochromaticImageComplicationData.Builder(monoIcon, contentDesc)
+                    .setTapAction(tap)
+                    .build();
+        }
+        if (type == ComplicationType.SMALL_IMAGE) {
+            SmallImage smallImg = new SmallImage.Builder(rawIcon, SmallImageType.ICON)
+                    .setAmbientImage(rawIcon)
+                    .build();
+            return new SmallImageComplicationData.Builder(smallImg, contentDesc)
                     .setTapAction(tap)
                     .build();
         }

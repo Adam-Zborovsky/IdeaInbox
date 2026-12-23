@@ -36,8 +36,9 @@ public class Capture extends Activity {
     private static final int ON_MINT = 0xFF04241C;
     private static final int TEXT_MAIN = 0xFFE6F5F0;
     private static final int TEXT_SUB = 0xFF93B8AD;
-    private static final int AMBER_FG = 0xFFF5CC7E;
-    private static final int AMBER_BG = 0xFF31240E;
+    private static final int RED_FG = 0xFFFF6B63;
+    private static final int RED_BG = 0xFF411212;
+    private static final int RED_STROKE = 0xFF9A2E2E;
     private static final int CORAL_BG = 0xFF381616;
     private static final int CORAL_FG = 0xFFF4958C;
 
@@ -133,7 +134,7 @@ public class Capture extends Activity {
         countdownTrack = new FrameLayout(this);
         countdownTrack.setBackground(box(INPUT_BG, 4f, STROKE));
         countdownFill = new View(this);
-        countdownFill.setBackground(box(AMBER_FG, 4f, 0));
+        countdownFill.setBackground(box(RED_FG, 4f, 0));
         countdownTrack.addView(countdownFill, new FrameLayout.LayoutParams(-1, dp(5)));
         LinearLayout.LayoutParams ctlp = new LinearLayout.LayoutParams(-1, dp(5));
         ctlp.bottomMargin = dp(8);
@@ -157,8 +158,10 @@ public class Capture extends Activity {
         primaryBtn.setOnClickListener(v -> {
             if (countdownActive) {
                 cancelCountdown("Cancelled");
-            } else if (Recorder.active) {
+            } else if (Recorder.active && Recorder.endingCountdown) {
                 stop("save");
+            } else if (Recorder.active) {
+                stop("end_timer");
             } else {
                 requestRecordWithTimer();
             }
@@ -188,6 +191,8 @@ public class Capture extends Activity {
                 // Allow jumping right to Settings (cancelling accidental auto-record) or starting immediately
                 cancelCountdown("Ready");
                 renderSetup();
+            } else if (Recorder.active && Recorder.endingCountdown) {
+                stop("discard");
             } else if (Recorder.active) {
                 new AlertDialog.Builder(this)
                         .setTitle("Discard draft?")
@@ -216,16 +221,16 @@ public class Capture extends Activity {
             }
             if (renderedMode != 1) {
                 renderedMode = 1;
-                statusLabel.setText("STARTING MIC");
-                statusLabel.setTextColor(AMBER_FG);
+                statusLabel.setText("STARTING");
+                statusLabel.setTextColor(RED_FG);
                 timerLabel.setTextSize(23f);
                 countdownTrack.setVisibility(View.VISIBLE);
 
                 primaryIcon.setImageResource(R.drawable.ic_close);
-                primaryIcon.setColorFilter(AMBER_FG, PorterDuff.Mode.SRC_IN);
+                primaryIcon.setColorFilter(RED_FG, PorterDuff.Mode.SRC_IN);
                 primaryText.setText("Cancel");
-                primaryText.setTextColor(AMBER_FG);
-                primaryBtn.setBackground(box(AMBER_BG, 999f, 0xFF664B1C));
+                primaryText.setTextColor(RED_FG);
+                primaryBtn.setBackground(box(RED_BG, 999f, RED_STROKE));
 
                 detailLabel.setText("Tap here to start immediately");
                 detailLabel.setTextColor(MINT);
@@ -252,6 +257,40 @@ public class Capture extends Activity {
             return;
         }
 
+        if (Recorder.active && Recorder.endingCountdown) {
+            long endRem = Recorder.endingDeadlineMs - SystemClock.elapsedRealtime();
+            if (renderedMode != 3) {
+                renderedMode = 3;
+                statusLabel.setText("SAVING");
+                statusLabel.setTextColor(RED_FG);
+                timerLabel.setTextSize(23f);
+                countdownTrack.setVisibility(View.VISIBLE);
+
+                primaryIcon.setImageResource(R.drawable.ic_stop);
+                primaryIcon.setColorFilter(ON_MINT, PorterDuff.Mode.SRC_IN);
+                primaryText.setText("Save now");
+                primaryText.setTextColor(ON_MINT);
+                primaryBtn.setBackground(box(MINT, 999f, 0));
+
+                detailLabel.setText("Tap here to keep recording");
+                detailLabel.setTextColor(MINT);
+                detailLabel.setOnClickListener(v -> stop("resume"));
+
+                secondaryText.setText("Discard");
+                secondaryText.setTextColor(RED_FG);
+                secondaryBtn.setBackground(box(RED_BG, 999f, RED_STROKE));
+            }
+            timerLabel.setText(Math.max(1, (int) Math.ceil(Math.max(0L, endRem) / 1000.0)) + "s");
+            int endTrackW = countdownTrack.getWidth();
+            if (endTrackW > 0 && Recorder.endingTotalMs > 0) {
+                float frac = Math.max(0f, Math.min(1f, endRem / (float) Recorder.endingTotalMs));
+                ViewGroup.LayoutParams lp = countdownFill.getLayoutParams();
+                lp.width = Math.max(dp(4), Math.round(endTrackW * frac));
+                countdownFill.setLayoutParams(lp);
+            }
+            return;
+        }
+
         detailLabel.setOnClickListener(null);
         detailLabel.setTextColor(TEXT_SUB);
         countdownTrack.setVisibility(View.GONE);
@@ -268,12 +307,12 @@ public class Capture extends Activity {
             primaryBtn.setBackground(box(MINT, 999f, 0));
 
             secondaryText.setText(live ? "Discard" : "Settings");
-            secondaryText.setTextColor(live ? CORAL_FG : TEXT_MAIN);
-            secondaryBtn.setBackground(box(live ? CORAL_BG : CARD_BG, 999f, live ? 0 : STROKE));
+            secondaryText.setTextColor(live ? RED_FG : TEXT_MAIN);
+            secondaryBtn.setBackground(box(live ? RED_BG : CARD_BG, 999f, live ? RED_STROKE : STROKE));
         }
 
         if (live) {
-            long sec = Math.max(0L, (SystemClock.elapsedRealtime() - Recorder.started) / 1000L);
+            long sec = Math.max(0L, Recorder.elapsedRecordingMs() / 1000L);
             statusLabel.setText("RECORDING");
             statusLabel.setTextColor(MINT);
             timerLabel.setText(String.format(Locale.US, "%d:%02d", sec / 60, sec % 60));
@@ -295,7 +334,7 @@ public class Capture extends Activity {
         @Override
         public void run() {
             updateMain();
-            long nextMs = countdownActive ? 45L : (Recorder.active ? 450L : 850L);
+            long nextMs = (countdownActive || Recorder.endingCountdown) ? 45L : (Recorder.active ? 450L : 850L);
             handler.postDelayed(this, nextMs);
         }
     };
@@ -425,7 +464,7 @@ public class Capture extends Activity {
 
         // Pre-record cancel delay selector (0s / 3s / 5s)
         TextView dLbl = new TextView(this);
-        dLbl.setText("Cancel timer before mic");
+        dLbl.setText("Timer before recording starts");
         dLbl.setTextSize(11.5f);
         dLbl.setTextColor(TEXT_SUB);
         dLbl.setGravity(Gravity.CENTER);
@@ -436,7 +475,7 @@ public class Capture extends Activity {
         LinearLayout delayRow = new LinearLayout(this);
         delayRow.setOrientation(LinearLayout.HORIZONTAL);
         int[] opts = new int[]{0, 3, 5};
-        String[] optLabels = new String[]{"0s", "3s", "5s"};
+        String[] optLabels = new String[]{"Off", "3s", "5s"};
         for (int i = 0; i < opts.length; i++) {
             final int val = opts[i];
             boolean sel = (curDelay == val);
@@ -457,6 +496,38 @@ public class Capture extends Activity {
             delayRow.addView(chip, lp);
         }
         col.addView(delayRow, new LinearLayout.LayoutParams(-1, -2));
+
+        TextView eLbl = new TextView(this);
+        eLbl.setText("Timer before recording is saved");
+        eLbl.setTextSize(11.5f);
+        eLbl.setTextColor(TEXT_SUB);
+        eLbl.setGravity(Gravity.CENTER);
+        eLbl.setPadding(0, dp(8), 0, dp(5));
+        col.addView(eLbl);
+
+        int curEnd = Vault.endRecordDelaySec(this);
+        LinearLayout endRow = new LinearLayout(this);
+        endRow.setOrientation(LinearLayout.HORIZONTAL);
+        for (int i = 0; i < opts.length; i++) {
+            final int val = opts[i];
+            boolean sel = (curEnd == val);
+            TextView chip = new TextView(this);
+            chip.setText(optLabels[i]);
+            chip.setTextSize(12.5f);
+            chip.setTypeface(SANS_MED);
+            chip.setGravity(Gravity.CENTER);
+            chip.setTextColor(sel ? ON_MINT : TEXT_MAIN);
+            chip.setBackground(box(sel ? MINT : CARD_BG, 10f, sel ? 0 : STROKE));
+            chip.setPadding(0, dp(7), 0, dp(7));
+            chip.setOnClickListener(v -> {
+                Vault.setEndRecordDelaySec(this, val);
+                renderSetup();
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1f);
+            if (i > 0) lp.leftMargin = dp(5);
+            endRow.addView(chip, lp);
+        }
+        col.addView(endRow, new LinearLayout.LayoutParams(-1, -2));
 
         View sp0 = new View(this);
         col.addView(sp0, new LinearLayout.LayoutParams(1, dp(8)));

@@ -61,6 +61,7 @@ public class Capture extends Activity {
 
     private volatile boolean syncing = false;
     private boolean wasRecorderActive = false;
+    private boolean wasEnding = false;
     private Object backCallbackObj = null;
     private boolean backCallbackRegistered = false;
 
@@ -113,7 +114,7 @@ public class Capture extends Activity {
                 } else {
                     int secLeft = Math.max(1, (int) Math.ceil(remainingMs / 1000.0));
                     if (countdownLabelView != null) {
-                        countdownLabelView.setText("Starting microphone in " + secLeft + "s");
+                        countdownLabelView.setText("Recording starts in " + secLeft + "s");
                     }
                     if (countdownFillBar != null) {
                         View parent = (View) countdownFillBar.getParent();
@@ -131,16 +132,32 @@ public class Capture extends Activity {
             }
 
             boolean nowActive = Recorder.active;
-            if (nowActive != wasRecorderActive) {
+            boolean nowEnding = nowActive && Recorder.endingCountdown;
+            if (nowActive != wasRecorderActive || nowEnding != wasEnding) {
                 wasRecorderActive = nowActive;
+                wasEnding = nowEnding;
                 rebuildBottomDock();
                 if (!nowActive) {
                     refreshCurrentContent();
                     triggerBackgroundSync(false);
                 }
             }
-            if (nowActive && liveTimerView != null) {
-                long elapsedMs = Math.max(0L, SystemClock.elapsedRealtime() - Recorder.started);
+            if (nowEnding && countdownLabelView != null) {
+                long remMs = Math.max(0L, Recorder.endingDeadlineMs - SystemClock.elapsedRealtime());
+                int secLeft = Math.max(1, (int) Math.ceil(remMs / 1000.0));
+                countdownLabelView.setText("Saving in " + secLeft + "s");
+                if (countdownFillBar != null) {
+                    View parent = (View) countdownFillBar.getParent();
+                    int maxW = parent != null ? parent.getWidth() : countdownTrackWidthPx;
+                    if (maxW > 0 && Recorder.endingTotalMs > 0) {
+                        float frac = Math.max(0f, Math.min(1f, remMs / (float) Recorder.endingTotalMs));
+                        ViewGroup.LayoutParams lp = countdownFillBar.getLayoutParams();
+                        lp.width = Math.max(UiTheme.dp(Capture.this, 4), Math.round(maxW * frac));
+                        countdownFillBar.setLayoutParams(lp);
+                    }
+                }
+            } else if (nowActive && liveTimerView != null) {
+                long elapsedMs = Recorder.elapsedRecordingMs();
                 int maxSec = Vault.maxDurationSec(Capture.this);
                 liveTimerView.setText("Recording  " + UiTheme.formatDuration(elapsedMs)
                         + " / " + (maxSec / 60) + ":00");
@@ -158,7 +175,7 @@ public class Capture extends Activity {
                 }
             }
             updatePlaybackUi();
-            ui.postDelayed(this, Recorder.active ? 120L : 320L);
+            ui.postDelayed(this, nowEnding ? 45L : (Recorder.active ? 120L : 320L));
         }
     };
 
@@ -634,10 +651,10 @@ public class Capture extends Activity {
             int secLeft = Math.max(1, (int) Math.ceil(rem / 1000.0));
 
             countdownLabelView = new TextView(this);
-            countdownLabelView.setText("Starting microphone in " + secLeft + "s");
+            countdownLabelView.setText("Recording starts in " + secLeft + "s");
             countdownLabelView.setTextSize(14f);
             countdownLabelView.setTypeface(UiTheme.SANS_MEDIUM);
-            countdownLabelView.setTextColor(UiTheme.AMBER_FG);
+            countdownLabelView.setTextColor(UiTheme.RED_FG);
             UiTheme.applyTabularNums(countdownLabelView);
             pad.addView(countdownLabelView);
             pad.addView(UiTheme.spacer(this, 1, 8));
@@ -645,7 +662,7 @@ public class Capture extends Activity {
             FrameLayout track = new FrameLayout(this);
             track.setBackground(UiTheme.box(this, UiTheme.BG_INPUT, 4f, UiTheme.STROKE_SUBTLE, 1f));
             countdownFillBar = new View(this);
-            countdownFillBar.setBackground(UiTheme.box(this, UiTheme.AMBER_FG, 4f, 0, 0));
+            countdownFillBar.setBackground(UiTheme.box(this, UiTheme.RED_FG, 4f, 0, 0));
             countdownTrackWidthPx = getResources().getDisplayMetrics().widthPixels - UiTheme.dp(this, 36);
             track.addView(countdownFillBar, new FrameLayout.LayoutParams(countdownTrackWidthPx, UiTheme.dp(this, 6)));
             pad.addView(track, new LinearLayout.LayoutParams(-1, UiTheme.dp(this, 6)));
@@ -664,6 +681,52 @@ public class Capture extends Activity {
             });
             actions.addView(startNowBtn, new LinearLayout.LayoutParams(0, -2, 1f));
             pad.addView(actions);
+        } else if (live && Recorder.endingCountdown) {
+            long remEnd = Math.max(0L, Recorder.endingDeadlineMs - SystemClock.elapsedRealtime());
+            int secEnd = Math.max(1, (int) Math.ceil(remEnd / 1000.0));
+
+            countdownLabelView = new TextView(this);
+            countdownLabelView.setText("Saving in " + secEnd + "s");
+            countdownLabelView.setTextSize(14f);
+            countdownLabelView.setTypeface(UiTheme.SANS_MEDIUM);
+            countdownLabelView.setTextColor(UiTheme.RED_FG);
+            UiTheme.applyTabularNums(countdownLabelView);
+            pad.addView(countdownLabelView);
+            pad.addView(UiTheme.spacer(this, 1, 8));
+
+            FrameLayout endTrack = new FrameLayout(this);
+            endTrack.setBackground(UiTheme.box(this, UiTheme.BG_INPUT, 4f, UiTheme.STROKE_SUBTLE, 1f));
+            countdownFillBar = new View(this);
+            countdownFillBar.setBackground(UiTheme.box(this, UiTheme.RED_FG, 4f, 0, 0));
+            countdownTrackWidthPx = getResources().getDisplayMetrics().widthPixels - UiTheme.dp(this, 36);
+            endTrack.addView(countdownFillBar, new FrameLayout.LayoutParams(countdownTrackWidthPx, UiTheme.dp(this, 6)));
+            pad.addView(endTrack, new LinearLayout.LayoutParams(-1, UiTheme.dp(this, 6)));
+            pad.addView(UiTheme.spacer(this, 1, 11));
+
+            LinearLayout endActions = UiTheme.row(this, Gravity.CENTER_VERTICAL);
+            LinearLayout dismissBtn = UiTheme.row(this, Gravity.CENTER);
+            dismissBtn.setBackground(UiTheme.rippleBox(this, UiTheme.RED_BG, 10f, UiTheme.RED_STROKE, 1f, 0x33FFFFFF));
+            dismissBtn.setPadding(UiTheme.dp(this, 10), UiTheme.dp(this, 10), UiTheme.dp(this, 10), UiTheme.dp(this, 10));
+            dismissBtn.setClickable(true);
+            dismissBtn.setFocusable(true);
+            UiTheme.attachPressScale(dismissBtn);
+            dismissBtn.addView(UiTheme.icon(this, R.drawable.ic_close, 14f, UiTheme.RED_FG));
+            dismissBtn.addView(UiTheme.spacer(this, 5, 1));
+            TextView dismissText = new TextView(this);
+            dismissText.setText("Discard");
+            dismissText.setTextSize(13f);
+            dismissText.setTypeface(UiTheme.SANS_MEDIUM);
+            dismissText.setTextColor(UiTheme.RED_FG);
+            dismissBtn.addView(dismissText);
+            dismissBtn.setOnClickListener(v -> stopRecording("discard"));
+            endActions.addView(dismissBtn, new LinearLayout.LayoutParams(0, -2, 1f));
+            endActions.addView(UiTheme.spacer(this, 8, 1));
+            endActions.addView(UiTheme.actionChip(this, "Keep recording", false, v -> stopRecording("resume")),
+                    new LinearLayout.LayoutParams(0, -2, 1.2f));
+            endActions.addView(UiTheme.spacer(this, 8, 1));
+            endActions.addView(UiTheme.actionChip(this, "Save now", true, v -> stopRecording("save")),
+                    new LinearLayout.LayoutParams(0, -2, 1f));
+            pad.addView(endActions);
         } else if (!live) {
             LinearLayout recBtn = UiTheme.row(this, Gravity.CENTER);
             recBtn.setBackground(UiTheme.rippleBox(this, UiTheme.MINT, 14f, 0, 0, 0x3304241C));
@@ -676,7 +739,7 @@ public class Capture extends Activity {
 
             TextView lbl = new TextView(this);
             int delay = Vault.recordDelaySec(this);
-            lbl.setText(delay > 0 ? "Record new idea" : "Record new idea (instant)");
+            lbl.setText("Record new idea");
             lbl.setTextSize(15.5f);
             lbl.setTypeface(UiTheme.SANS_MEDIUM);
             lbl.setTextColor(UiTheme.ON_MINT);
@@ -752,7 +815,7 @@ public class Capture extends Activity {
             sText.setTypeface(UiTheme.SANS_MEDIUM);
             sText.setTextColor(UiTheme.ON_MINT);
             saveBtn.addView(sText);
-            saveBtn.setOnClickListener(v -> stopRecording("save"));
+            saveBtn.setOnClickListener(v -> stopRecording("end_timer"));
             actions.addView(saveBtn, new LinearLayout.LayoutParams(0, -2, 1f));
             pad.addView(actions);
         }
@@ -1558,10 +1621,10 @@ public class Capture extends Activity {
                 "RECORDING AND TIMER",
                 "Guard against accidental triggers and tune audio capture");
 
-        recCard.addView(buildOptionLabel("Pre-record cancel timer"));
+        recCard.addView(buildOptionLabel("Timer before recording starts"));
         int curDelay = Vault.recordDelaySec(this);
         LinearLayout delayRow = UiTheme.row(this, Gravity.CENTER_VERTICAL);
-        delayRow.addView(buildSegmentChoice("Instant (0s)", curDelay == 0, () -> {
+        delayRow.addView(buildSegmentChoice("Off", curDelay == 0, () -> {
             Vault.setRecordDelaySec(this, 0);
             refreshCurrentContent();
         }), new LinearLayout.LayoutParams(0, -2, 1f));
@@ -1576,6 +1639,26 @@ public class Capture extends Activity {
             refreshCurrentContent();
         }), new LinearLayout.LayoutParams(0, -2, 1f));
         recCard.addView(delayRow);
+        recCard.addView(UiTheme.spacer(this, 1, 12));
+
+        recCard.addView(buildOptionLabel("Timer before recording is saved"));
+        int curEnd = Vault.endRecordDelaySec(this);
+        LinearLayout endRow = UiTheme.row(this, Gravity.CENTER_VERTICAL);
+        endRow.addView(buildSegmentChoice("Off", curEnd == 0, () -> {
+            Vault.setEndRecordDelaySec(this, 0);
+            refreshCurrentContent();
+        }), new LinearLayout.LayoutParams(0, -2, 1f));
+        endRow.addView(UiTheme.spacer(this, 6, 1));
+        endRow.addView(buildSegmentChoice("3s timer", curEnd == 3, () -> {
+            Vault.setEndRecordDelaySec(this, 3);
+            refreshCurrentContent();
+        }), new LinearLayout.LayoutParams(0, -2, 1f));
+        endRow.addView(UiTheme.spacer(this, 6, 1));
+        endRow.addView(buildSegmentChoice("5s timer", curEnd == 5, () -> {
+            Vault.setEndRecordDelaySec(this, 5);
+            refreshCurrentContent();
+        }), new LinearLayout.LayoutParams(0, -2, 1f));
+        recCard.addView(endRow);
         recCard.addView(UiTheme.spacer(this, 1, 12));
 
         recCard.addView(buildSwitchRow(
@@ -1671,16 +1754,16 @@ public class Capture extends Activity {
         contentContainer.addView(storeCard);
         contentContainer.addView(UiTheme.spacer(this, 1, 14));
 
-        // 4. Widgets & Galaxy Watch 8 Classic Card
+        // 4. Galaxy Watch 8 Classic Card
         long lastWatch = Vault.prefs(this).getLong("last_watch_relay_ms", 0L);
         String watchSub = lastWatch > 0
                 ? "Last watch note relayed " + UiTheme.formatRelativeAgo(lastWatch)
                 : "No watch notes relayed to this phone yet";
-        LinearLayout watchCard = buildSettingsSection("WIDGETS AND GALAXY WATCH 8 CLASSIC", watchSub);
+        LinearLayout watchCard = buildSettingsSection("GALAXY WATCH 8 CLASSIC", watchSub);
 
         TextView tip = new TextView(this);
-        tip.setText("Phone widgets: Choose Quick Mic (2x1), Status & Capture (4x1), or Recent Thoughts (4x2) from your home screen widget picker.\n\n"
-                + "Watch Tile widget: Swipe left from your watch face, add the Idea Inbox Tile, or place the Idea Inbox complication on your watch face.");
+        tip.setText("Watch Tiles: Swipe left from your watch face and add either the full-size Idea Inbox Tile or the Compact Pill Tile for quick wrist capture.\n\n"
+                + "Watch Face Complication: Long-press your watch face, tap Customize, and assign any slot to Idea Inbox Record.");
         tip.setTextSize(13f);
         tip.setLineSpacing(0f, 1.38f);
         tip.setTextColor(UiTheme.TEXT_SECONDARY);
@@ -1721,6 +1804,7 @@ public class Capture extends Activity {
         et.setTextColor(UiTheme.TEXT_PRIMARY);
         et.setTextSize(16f); // >= 16sp input floor per better-typography
         et.setInputType(inputType);
+        et.setTypeface(UiTheme.SANS_REGULAR);
         et.setSingleLine(true);
         et.setBackground(UiTheme.box(this, UiTheme.BG_INPUT, 10f, UiTheme.STROKE_SUBTLE, 1f));
         et.setPadding(UiTheme.dp(this, 12), UiTheme.dp(this, 11), UiTheme.dp(this, 12), UiTheme.dp(this, 11));

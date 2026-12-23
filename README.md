@@ -10,19 +10,12 @@ Idea Inbox is a voice notebook for Wear OS and Android. It works when the phone 
 
 ## Screenshots
 
-> Place your screenshots in [`docs/screenshots/`](docs/screenshots/README.md) using the filenames below.
-
 ### Mobile (Android)
 
-| Recordings & Search | Transcript & Hermes Cards | Settings & Sync Control |
-| :---: | :---: | :---: |
-| <img src="docs/screenshots/mobile-recordings.png" width="240" alt="Mobile recordings history" /> | <img src="docs/screenshots/mobile-detail.png" width="240" alt="Mobile recording transcript and cards" /> | <img src="docs/screenshots/mobile-settings.png" width="240" alt="Mobile settings screen" /> |
+| Recordings & Search | Audio Player & Transcript | Hermes Idea Cards | Settings & Timer Control |
+| :---: | :---: | :---: | :---: |
+| <img src="docs/screenshots/mobile-recordings.png" width="190" alt="Mobile recordings history" /> | <img src="docs/screenshots/mobile-detail.png" width="190" alt="Mobile recording transcript and player" /> | <img src="docs/screenshots/mobile-cards.png" width="190" alt="Hermes idea cards triage" /> | <img src="docs/screenshots/mobile-settings.png" width="190" alt="Mobile settings screen" /> |
 
-### Watch (Galaxy Watch 8 Classic · Wear OS)
-
-| Wrist Capture / Watch Tile Widget |
-| :---: |
-| <img src="docs/screenshots/watch-capture.png" width="220" alt="Galaxy Watch 8 Classic capture" /> |
 
 ## One recording, two decisions
 
@@ -38,19 +31,15 @@ This example illustrates the distinction between asking for research and thinkin
 ## First recording & widgets
 
 ### On your watch (Galaxy Watch 8 Classic / Wear OS)
-1. **Add the Watch Tile (Widget):** swipe left from your watch face → **Add tile** → **Idea Inbox**. Tapping **Record Idea** wakes the watch and starts recording immediately.
+1. **Add a Watch Tile:** swipe left from your watch face → **Add tile** → choose either **Idea Inbox** (full-size concentric capture pod + sync status) or **Idea Inbox · Compact** (small pill capture tile).
 2. **Optional Watch Face Complication or Button Shortcut:**
-   - Long-press your watch face → **Customize** → assign a complication slot to **Idea Inbox Record** for one-tap capture straight from the watch face.
+   - Long-press your watch face → **Customize** → assign any complication slot (`SHORT_TEXT`, `LONG_TEXT`, `SMALL_IMAGE`, or `MONOCHROMATIC_IMAGE`) to **Idea Inbox Record** for one-tap capture straight from the watch face.
    - Or assign **Idea Inbox** to **Home button → Double press** (or set Idea Inbox as the watch digital assistant for **Home button → Press and hold**).
-3. A visible **3-second cancel timer** (`0s`, `3s`, or `5s` in **Settings**) gives you a window to cancel accidental triggers or open **Settings** before the microphone opens. Wait for the short vibration (`45 ms`) and **RECORDING** timer before speaking. Tap **Stop and save**; the second vibration (`100 ms`) confirms a durable local save.
+3. Two optional **cancel timers** (`Off`, `3s`, or `5s` for each in **Settings**) guard against accidents. A red countdown before recording lets you cancel or open **Settings** before the microphone opens. A matching red countdown after **Stop and save** lets you **Discard**, **Keep recording**, or **Save now** before the note is finalized. Wait for the short vibration (`45 ms`) and **RECORDING** timer before speaking; the second vibration (`100 ms`) confirms a durable local save.
 
 ### On your phone
 1. Opening **Idea Inbox** opens your **Recordings** inbox without turning on the microphone (auto-record on launch can be enabled in **Settings** if preferred, protected by the same cancel timer).
-2. Choose from **three Home Screen Widgets** in your Android widget picker:
-   - **Quick Mic (`2×1` / `1×1`)** — compact circular mic pod for instant capture.
-   - **Status & Capture (`4×1`)** — note count, card triage status, and capture trigger.
-   - **Recent Thoughts (`4×2`)** — top 3 recent voice notes with direct links to each transcript.
-3. Tap any recording to play back the audio (from local phone cache or downloaded over HTTPS from your server), copy/share the full transcript, retry failed transcriptions, or answer clarification questions on Hermes **Idea Cards**. Accidental recordings with no intended thought are automatically skipped by Hermes (`Ignored`).
+2. Tap any recording to play back the audio (from local phone cache or downloaded over HTTPS from your server), copy/share the full transcript, retry failed transcriptions, or answer clarification questions on Hermes **Idea Cards**. Accidental recordings with no intended thought are automatically skipped by Hermes (`Ignored`).
 
 | Status badge | Meaning |
 | :--- | :--- |

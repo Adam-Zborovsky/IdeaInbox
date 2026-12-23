@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="tile_description">One-tap voice note widget for Idea Inbox</string>
+    <string name="tile_description">Full-size circular capture widget with sync status</string>
+    <string name="tile_compact_description">Compact pill capture widget for quick wrist recording</string>
 </resources>

@@ -19,6 +19,10 @@ public class WearRefreshReceiver extends BroadcastReceiver {
         } catch (Exception ignored) {
         }
         try {
+            TileService.getUpdater(c).requestUpdate(IdeaCompactTileService.class);
+        } catch (Exception ignored) {
+        }
+        try {
             ComplicationDataSourceUpdateRequester.create(
                     c, new ComponentName(c, IdeaComplicationService.class)
             ).requestUpdateAll();
