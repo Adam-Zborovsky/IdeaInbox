@@ -1,5 +1,26 @@
 # Idea Inbox — private pilot
 
+## Private Hermes conversation
+
+In the default profile, open **Pinned → Idea Inbox**. Each processed recording becomes a quoted transcript followed by its cards. Discuss one with “Compare the options for the first card.” The sync does not execute requests, browse, or write long-term memory. This creates a second private copy in Hermes history. Archiving a card, deleting app data or turning off sharing does not erase that history. Old entries are snapshots, not current status.
+
+Use `/ideas` for open cards, `/ideas latest` for the newest recording, `/ideas pending` for processing issues or unfinished work, `/ideas questions`, `/ideas research`, `/ideas archive`, or `/ideas show ID`. `/ideas decide ID --decision later` records a private proposal, viewable with `/ideas decisions`. Proposals do not change the phone app or start work. To include a card in the daily briefing, explicitly share it on the phone. Only open shared cards are eligible.
+
+### Optional setup on an existing installation
+
+Run from `server/` on a single-owner host with default-profile Hermes, its persistence API and the paths in the units. Review the destination before installing. The sync backfills all processed recordings, including historical ones. No additional model calls are needed for mirroring.
+
+```bash
+install -Dm600 ideas/SKILL.md "$HOME/.hermes/skills/ideas/SKILL.md"
+install -m600 deploy/ideainbox-thread.{service,timer} "$HOME/.config/systemd/user/"
+systemctl --user daemon-reload
+systemctl --user start ideainbox-thread.service
+hermes sessions pin "$(.venv/bin/python -c 'import idea_thread; print(idea_thread.thread_id("data/idea-inbox.sqlite3"))')"
+systemctl --user enable --now ideainbox-thread.timer
+```
+
+Check `journalctl --user -u ideainbox-thread.service -n 8` for recent runs. Zero new records is normal after catch-up. The timer retries independently of the recording worker. To pause future copies without interrupting recording, stop `ideainbox-thread.timer` and `ideainbox-thread.service`. The optional briefing uses Paperband's `untrusted_evidence.idea_ballot`, not the private conversation.
+
 ## Verify a running installation
 
 From the repository root:

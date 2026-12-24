@@ -1,0 +1,15 @@
+[Unit]
+Description=Mirror processed Idea Inbox captures to the private Hermes conversation
+After=ideainbox-worker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/apps/IdeaInbox/server
+Environment=HERMES_HOME=%h/.hermes
+Environment=PYTHONNOUSERSITE=1
+Environment=PYTHONPATH=%h/.hermes/hermes-agent
+Environment=TMPDIR=%h/apps/IdeaInbox/server/tmp
+ExecStart=%h/.hermes/hermes-agent/venv/bin/python -B idea_thread.py %h/apps/IdeaInbox/server/data/idea-inbox.sqlite3
+UMask=0077
+NoNewPrivileges=true
+TimeoutStartSec=90

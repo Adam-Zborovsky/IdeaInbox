@@ -105,6 +105,10 @@ Run `.\gradlew.bat --no-configuration-cache :app:signingReport` to compare the t
 
 </details>
 
+## Review recordings in Hermes
+
+With the [private conversation integration](server/README.md#private-hermes-conversation) installed, open **Pinned → Idea Inbox** in the default Hermes profile. Ask about a recording in plain language, or try `/ideas latest`, `/ideas questions` and `/ideas decisions`. A transcript and card snapshot are copied into private chat history; no audio is copied. Sharing a card with Paperband is a separate opt-in.
+
 ## Connect the server
 
 **For operators:** follow the [Linux server guide](server/README.md) to provision `IDEA_UPLOAD_TOKEN`, the private SQLite database and the processing worker. The API listens on `127.0.0.1:8787` by default. This is a server-local address, **not** a URL to enter on your phone. Provide a trusted HTTPS reverse proxy with request limits before pairing.

@@ -1,0 +1,10 @@
+[Unit]
+Description=Retry Idea Inbox conversation delivery independently of capture processing
+
+[Timer]
+OnActiveSec=10s
+OnUnitInactiveSec=1min
+AccuracySec=3s
+
+[Install]
+WantedBy=timers.target
