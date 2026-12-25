@@ -89,7 +89,7 @@ def main():
     os.chdir(ROOT)
     require(ROOT == HOME/'apps/IdeaInbox/server', 'Unexpected deployment path')
     require((ROOT/'.venv/bin/python').is_file() and (ROOT/'tmp').is_dir(), 'Run prepare.sh first')
-    require('IdeaInbox/server/data/idea-inbox.sqlite3' in (HOME/'apps/Paperband/deploy/edition_inputs.py').read_text(), 'Update Paperband reader first')
+    require('IdeaInbox/server/data/idea-inbox.sqlite3' in (HOME/'Paperband/deploy/edition_inputs.py').read_text(), 'Update Paperband reader first')
     for item in ('.env', 'config/context.txt', 'data/idea-inbox.sqlite3', 'tmp/probe', '.venv/bin/python'):
         subprocess.run(['git','check-ignore','-q','--',item],check=True)
     for src in (OLD, CONFIG/'.env', CONFIG/'context.txt'):
